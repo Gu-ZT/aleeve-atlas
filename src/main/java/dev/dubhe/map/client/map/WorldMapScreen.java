@@ -39,12 +39,12 @@ import dev.dubhe.map.waypoint.Waypoint;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -241,11 +241,11 @@ public final class WorldMapScreen extends Screen {
     private void updateCartographyButtons() {
         boolean available = ClientCartography.available();
         boolean busy = ClientCartography.busy();
-        this.importButton.visible = available && ClientCartography.held(Items.FILLED_MAP) != null;
+        this.importButton.setVisible(available && ClientCartography.held(Items.FILLED_MAP) != null);
         this.importButton.active = !busy && this.craftingHeld == null;
-        this.craftButton.visible = available && ClientCartography.held(Items.MAP) != null;
+        this.craftButton.setVisible(available && ClientCartography.held(Items.MAP) != null);
         this.importButton.setX(this.craftButton.getX()
-                - (this.craftButton.visible ? this.craftButton.getWidth() + 6 : 0));
+                - (this.craftButton.isVisible() ? this.craftButton.getWidth() + 6 : 0));
         this.craftButton.active = !busy;
         this.craftButton.setMessage(ClientCartography.text(this.craftingHeld == null ? "craft" : "cancel_selection"));
         if (this.craftingHeld != null && (!available || !this.craftingHeld.valid())) this.finishCartography();
@@ -370,10 +370,13 @@ public final class WorldMapScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
+        float partialTick = graphics.partialTicks();
         int viewWidth = width;
         int viewHeight = height;
-        float animationProgress = Mth.clamp((this.openAnimationTicks + partialTick)
+        float animationProgress = Math.clamp((this.openAnimationTicks + partialTick)
                 / OPEN_ANIMATION_TICKS, 0.0F, 1.0F);
         float eased = 1.0F - (float) Math.pow(1.0F - animationProgress, 3.0);
         float animationScale = 0.8F + 0.2F * eased;
@@ -452,7 +455,7 @@ public final class WorldMapScreen extends Screen {
                 graphics.pose().pushMatrix();
                 graphics.pose().translate((float) screenX, (float) screenY);
                 graphics.pose().scale(this.pixelsPerChunk * stride, this.pixelsPerChunk * stride);
-                graphics.blit(RenderPipelines.GUI_TEXTURED, this.canvas.textureId(), 0, 0,
+                graphics.blit(GuiPipeline.TEXTURED, this.canvas.textureId(), 0, 0,
                         u, v, pixelWidth, pixelHeight, pixelWidth, pixelHeight,
                         MapCanvas.PIXELS, MapCanvas.PIXELS);
                 graphics.pose().popMatrix();
@@ -479,7 +482,7 @@ public final class WorldMapScreen extends Screen {
         this.drawLocationInfo(graphics, logicalMouseX, logicalMouseY);
         this.drawContextMenu(graphics, mouseX, mouseY);
         this.structures.extractRenderState(graphics, mouseX, mouseY);
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        super.extractRenderState(graphics);
         if (this.hoveredStructure != null && this.contextMenu == null && !this.structures.contains(mouseX, mouseY) && mouseY > 30) {
             graphics.setComponentTooltipForNextFrame(this.font, StructureRenderer.description(this.hoveredStructure), mouseX, mouseY);
         }
@@ -771,7 +774,7 @@ public final class WorldMapScreen extends Screen {
 
     /// 主题色 + 填充透明度。
     private static int withOpacity(int rgb, float opacity) {
-        int alpha = Math.round(Mth.clamp(opacity, 0.0F, 1.0F) * 255.0F);
+        int alpha = Math.round(Math.clamp(opacity, 0.0F, 1.0F) * 255.0F);
         return (alpha << 24) | (rgb & 0xFFFFFF);
     }
 
@@ -910,7 +913,7 @@ public final class WorldMapScreen extends Screen {
 
     /// 背景由 {@link #render} 自行填充，避免父类每帧二次模糊（1.21.11 限制）。
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractBackground(GuiGraphicsExtractor graphics) {
     }
 
     /// 玩家指示器固定使用界面尺寸，避免地形缩放改变其大小。
@@ -1247,9 +1250,11 @@ public final class WorldMapScreen extends Screen {
 
     private void rememberCursorAndCenter() {
         Minecraft minecraft = Minecraft.getInstance();
-        this.wheelCursorX = minecraft.mouseHandler.xpos();
-        this.wheelCursorY = minecraft.mouseHandler.ypos();
         var window = minecraft.getWindow();
+        this.wheelCursorX = minecraft.mouseHandler.getScaledXPos(window)
+                * window.getScreenWidth() / window.getGuiScaledWidth();
+        this.wheelCursorY = minecraft.mouseHandler.getScaledYPos(window)
+                * window.getScreenHeight() / window.getGuiScaledHeight();
         SDLMouse.SDL_WarpMouseInWindow(window.handle(), window.getScreenWidth() / 2.0F,
                 window.getScreenHeight() / 2.0F);
     }

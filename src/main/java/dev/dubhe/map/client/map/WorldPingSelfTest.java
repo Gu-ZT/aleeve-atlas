@@ -2,10 +2,12 @@ package dev.dubhe.map.client.map;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.dubhe.map.AleeveAtlas;
+import dev.dubhe.map.mixin.GuiGraphicsExtractorAccessor;
 import dev.dubhe.map.ping.ClientPings;
 import dev.dubhe.map.ping.MapPingData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -94,8 +96,10 @@ public final class WorldPingSelfTest {
         selecting = false;
         double x = wheel.width / 2.0;
         double y = wheel.height / 2.0 - Math.min(wheel.width, wheel.height) * 0.25;
-        wheel.extractRenderState(event.getGuiGraphics(), (int) x, (int) y, event.getPartialTick());
-        pressMouse(Minecraft.getInstance(), InputConstants.RELEASE);
+        Minecraft minecraft = Minecraft.getInstance();
+        var renderState = ((GuiGraphicsExtractorAccessor) event.getGuiGraphics()).aleeveAtlas$getGuiRenderState();
+        wheel.extractRenderState(new GuiGraphicsExtractor(minecraft, renderState, (int) x, (int) y));
+        pressMouse(minecraft, InputConstants.RELEASE);
         selectionAttempted = true;
     }
 

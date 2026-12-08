@@ -1,19 +1,23 @@
 package dev.dubhe.map.client.cartography;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.cartography.Cartography;
 import dev.dubhe.map.client.map.WorldMapScreen;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.material.MapColor;
+import org.jspecify.annotations.Nullable;
 
 import java.util.UUID;
 
@@ -24,6 +28,7 @@ public final class CartographyConfirmScreen extends Screen {
     private final int centerX, centerZ;
     private final byte[] colors;
     private final Identifier textureId = AleeveAtlas.id("cartography_preview/" + UUID.randomUUID());
+    private @Nullable TextureResources previewResources;
     private boolean registered;
     private boolean locked;
     private boolean submitting;
@@ -42,14 +47,18 @@ public final class CartographyConfirmScreen extends Screen {
     @Override
     protected void init() {
         if (!this.registered) {
-            NativeImage image = new NativeImage(128, 128, false);
-            for (int z = 0; z < 128; z++) for (int x = 0; x < 128; x++) {
-                int color = MapColor.getColorFromPackedId(this.colors[z * 128 + x]);
-                image.setPixel(x, z, color == 0 ? 0xFFD8C99B : color);
+            try (NativeImage image = new NativeImage(128, 128, false)) {
+                for (int z = 0; z < 128; z++) for (int x = 0; x < 128; x++) {
+                    int color = MapColor.getColorFromPackedId(this.colors[z * 128 + x]);
+                    image.setPixel(x, z, color == 0 ? 0xFFD8C99B : color);
+                }
+                this.previewResources = TextureResources.from2dImage(
+                        () -> "Atlas cartography preview",
+                        image,
+                        RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             }
-            var texture = new DynamicTexture(() -> "Atlas cartography preview", image);
-            this.minecraft.getTextureManager().register(this.textureId, texture);
-            texture.upload();
+            this.minecraft.getTextureManager().registerProvider(
+                    this.textureId, new ExternalTextureProvider(this.previewResources));
             this.registered = true;
         }
         this.lockBox = addRenderableWidget(Checkbox.builder(ClientCartography.text("lock"), this.font)
@@ -105,20 +114,20 @@ public final class CartographyConfirmScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
         graphics.fill(0, 0, this.width, this.height, 0xF0181818);
         graphics.centeredText(this.font, this.title, this.width / 2, 8, 0xFFFFFFFF);
         graphics.centeredText(this.font, ClientCartography.text("bounds", this.centerX - 64, this.centerZ - 64,
                 this.centerX + 63, this.centerZ + 63), this.width / 2, 23, 0xFFCCCCCC);
         int size = Math.max(16, Math.min(256, Math.min(this.width - 24, this.height - 125)));
-        graphics.blit(RenderPipelines.GUI_TEXTURED, this.textureId, (this.width - size) / 2, 37,
+        graphics.blit(GuiPipeline.TEXTURED, this.textureId, (this.width - size) / 2, 37,
                 0, 0, size, size, 128, 128, 128, 128);
         boolean creative = this.minecraft.player != null && this.minecraft.player.getAbilities().instabuild;
         graphics.centeredText(this.font, ClientCartography.text(creative ? "cost_creative" : this.locked ? "cost_locked" : "cost"),
                 this.width / 2, this.height - 55, 0xFFCCCCCC);
         graphics.centeredText(this.font, this.submitting ? ClientCartography.text("submitting") : this.error,
                 this.width / 2, this.height - 40, 0xFFFFAA55);
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        super.extractRenderState(graphics);
     }
 
     @Override public void onClose() { this.minecraft.gui.setScreen(this.parent); }
@@ -126,6 +135,13 @@ public final class CartographyConfirmScreen extends Screen {
 
     @Override
     public void removed() {
-        if (this.registered) { this.minecraft.getTextureManager().release(this.textureId); this.registered = false; }
+        if (this.registered) {
+            this.minecraft.getTextureManager().release(this.textureId);
+            this.registered = false;
+        }
+        if (this.previewResources != null) {
+            this.previewResources.close();
+            this.previewResources = null;
+        }
     }
 }

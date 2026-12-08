@@ -4,6 +4,7 @@ import dev.dubhe.map.cartography.BannerMarker;
 import dev.dubhe.map.waypoint.Waypoint;
 import dev.dubhe.map.waypoint.WaypointStore;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.CommonColors;
 import org.jspecify.annotations.NullMarked;
 
 import java.nio.charset.StandardCharsets;
@@ -33,7 +34,7 @@ final class BannerWaypoints {
                     ? Component.translatable("block.minecraft." + banner.color().getName() + "_banner").getString()
                     : banner.name();
             result.add(new Waypoint(id, name, pos, existing.dimension(),
-                    0xFF000000 | banner.color().getTextureDiffuseColor(), Waypoint.DEFAULT_ICON,
+                    0xFF000000 | CommonColors.TEXTURE_TINT_COLORS.pick(banner.color()), Waypoint.DEFAULT_ICON,
                     true, Waypoint.DEFAULT_VISIBLE_DISTANCE, false, "", false));
         }
         return result;

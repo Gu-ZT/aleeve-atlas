@@ -1,8 +1,7 @@
 package dev.dubhe.map.client.waypoint;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.LongArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.api.territory.AtlasTerritory;
 import dev.dubhe.map.api.territory.BorderStyle;
@@ -17,6 +16,8 @@ import dev.dubhe.map.waypoint.WaypointTransfer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.LongArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.api.distmarker.Dist;
@@ -60,32 +61,32 @@ public final class AtlasClientCommands {
         return root
                 .then(Commands.literal("waypoint")
                         .then(Commands.literal("accept")
-                                .then(Commands.argument("id", StringArgumentType.string())
+                                .then(Commands.argument("id", StringArgument.string())
                                         .executes(context -> confirm(context.getSource(),
-                                                StringArgumentType.getString(context, "id"),
+                                                StringArgument.getString(context, "id"),
                                                 true))))
                         .then(Commands.literal("ignore")
-                                .then(Commands.argument("id", StringArgumentType.string())
+                                .then(Commands.argument("id", StringArgument.string())
                                         .executes(context -> confirm(context.getSource(),
-                                                StringArgumentType.getString(context, "id"),
+                                                StringArgument.getString(context, "id"),
                                                 false))))
                         .then(Commands.literal("export")
-                                .then(Commands.argument("file", StringArgumentType.word())
+                                .then(Commands.argument("file", StringArgument.word())
                                         .executes(context -> exportWaypoints(context.getSource(),
-                                                StringArgumentType.getString(context, "file")))))
+                                                StringArgument.getString(context, "file")))))
                         .then(Commands.literal("import")
-                                .then(Commands.argument("file", StringArgumentType.word())
+                                .then(Commands.argument("file", StringArgument.word())
                                         .executes(context -> importWaypoints(context.getSource(),
-                                                StringArgumentType.getString(context, "file"))))))
+                                                StringArgument.getString(context, "file"))))))
                 .then(Commands.literal("territory")
                         .then(Commands.literal("demo")
                                 .executes(context -> demo(context.getSource())))
                         .then(Commands.literal("clear")
                                 .executes(context -> clear(context.getSource()))))
                 .then(Commands.literal("slime_seed")
-                        .then(Commands.argument("seed", LongArgumentType.longArg())
+                        .then(Commands.argument("seed", LongArgument.longArg())
                                 .executes(context -> setSlimeSeed(
-                                        LongArgumentType.getLong(context, "seed")))))
+                                        LongArgument.getLong(context, "seed")))))
                 .then(Commands.literal("pingdemo")
                         .executes(context -> pingDemo(context.getSource())))
                 .then(Commands.literal("perf")

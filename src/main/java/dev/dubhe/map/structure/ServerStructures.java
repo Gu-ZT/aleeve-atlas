@@ -75,7 +75,7 @@ public final class ServerStructures {
     }
 
     public static @Nullable StructureRecord describe(ServerLevel level, StructureStart start, StructureRecord.Source source) {
-        if (!start.isValid()) {
+        if (start.getPieces().isEmpty()) {
             return null;
         }
         var registry = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);

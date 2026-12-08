@@ -1,6 +1,6 @@
 package dev.dubhe.map.client.visibility;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
@@ -18,8 +18,9 @@ import org.joml.Matrix4fc;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import dev.dubhe.map.AleeveAtlas;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.RenderPassLayouts;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -60,7 +61,7 @@ public final class OcclusionProxyRenderer {
             .withVertexShader("core/position_color")
             .withFragmentShader("core/position_color")
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
-            .withColorTargetState(new ColorTargetState(java.util.Optional.empty(), com.mojang.renderpearl.api.GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_NONE))
+            .withColorTargetState(new ColorTargetState(java.util.Optional.empty(), ColorTargetState.WRITE_NONE))
             .withCull(false)
             .withPolygonMode(PolygonMode.FILL)
             .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR)
@@ -76,7 +77,7 @@ public final class OcclusionProxyRenderer {
 
     @SubscribeEvent
     public static void registerPipeline(RegisterRenderPipelinesEvent event) {
-        event.registerPipeline(PROXY_PIPELINE);
+        event.registerStaticPipeline(PROXY_PIPELINE, RenderPassLayouts.COLOR_DEPTH);
     }
 
     /// 检查当前 GL 后端是否支持遮挡查询并分配查询对象。
@@ -146,7 +147,7 @@ public final class OcclusionProxyRenderer {
                 box.maxX - cameraPos.x, box.maxY - cameraPos.y, box.maxZ - cameraPos.z);
         this.transforms[slot] = RenderSystem.getDynamicUniforms().writeTransform(new Matrix4f(modelView));
         RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(36);
-        RenderSystem.getCompiledPipeline(PROXY_PIPELINE);
+        RenderSystem.getCompiledPipeline(PROXY_PIPELINE, RenderPassLayouts.COLOR_DEPTH.subpass(0));
         return true;
     }
 
@@ -158,7 +159,7 @@ public final class OcclusionProxyRenderer {
         }
         GL15C.glBeginQuery(GL33C.GL_ANY_SAMPLES_PASSED, this.queries[slot]);
         try {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(PROXY_PIPELINE));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(PROXY_PIPELINE, pass.activeSubpass()));
             RenderSystem.bindDefaultUniforms(pass);
             pass.setUniform("DynamicTransforms", this.transforms[slot]);
             pass.setVertexBuffer(0, this.vertexBuffers[slot].slice());

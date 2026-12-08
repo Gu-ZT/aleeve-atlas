@@ -104,7 +104,7 @@ public final class CompassRenderer {
                     - WORLD_COMPASS_BOTTOM_INSET - edgeExtent * scale));
             case BOTTOM_RIGHT -> screenHeight - margin;
         };
-        graphics.blit(AtlasRenderPipelines.WORLD_COMPASS, WHITE_TEXTURE,
+        graphics.blit(AtlasRenderPipelines.WORLD_COMPASS_GUI, WHITE_TEXTURE,
                 centerX - size / 2, centerY - size / 2,
                 0.0F, 0.0F, size, size, 2, 2, 2, 2, 0xFFFFFFFF);
         float labelOffset = WORLD_COMPASS_LABEL_DISTANCE * scale;

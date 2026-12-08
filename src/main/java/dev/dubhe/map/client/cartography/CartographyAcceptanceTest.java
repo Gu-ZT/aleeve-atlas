@@ -109,7 +109,7 @@ public final class CartographyAcceptanceTest {
 
     private static void press(String label) {
         var button = Minecraft.getInstance().gui.screen().children().stream().filter(Button.class::isInstance)
-                .map(Button.class::cast).filter(b -> b.getMessage().getString().equals(label) && b.visible && b.active)
+                .map(Button.class::cast).filter(b -> b.getMessage().getString().equals(label) && b.isVisible() && b.active)
                 .findFirst().orElseThrow();
         button.onPress(null);
     }

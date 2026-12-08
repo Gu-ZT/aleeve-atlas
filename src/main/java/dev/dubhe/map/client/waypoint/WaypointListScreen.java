@@ -205,7 +205,9 @@ public final class WaypointListScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         graphics.fill(0, 0, width, height, 0xC0101010);
         graphics.text(font, title, 12, 12, 0xFFFFFFFF, true);
         if (this.entries.isEmpty()) {
@@ -232,7 +234,7 @@ public final class WaypointListScreen extends Screen {
                 Component.translatable("aleeve_atlas.screen.waypoint_list.scroll_hint"),
                 12, height - 66, 0xFF888888, true);
         this.drawScrollbar(graphics);
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        super.extractRenderState(graphics);
     }
 
     private void drawWaypointLabel(GuiGraphicsExtractor graphics, Waypoint waypoint, int y,

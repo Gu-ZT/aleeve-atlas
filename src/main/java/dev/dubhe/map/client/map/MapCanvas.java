@@ -1,6 +1,8 @@
 package dev.dubhe.map.client.map;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import dev.dubhe.map.client.profiling.AtlasProfiling;
 import dev.dubhe.map.config.MapColorScheme;
 import dev.dubhe.map.cartography.ImportedMapStore;
@@ -13,9 +15,11 @@ import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
 import dev.dubhe.map.map.MapPalette;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -47,7 +51,7 @@ public final class MapCanvas {
     /// 未探索区域网格线颜色。
     private static final int UNEXPLORED_GRID_COLOR = 0xFF1E1E1E;
 
-    private final DynamicTexture texture;
+    private @Nullable TextureResources resources;
     private final NativeImage image;
     private final Identifier textureId;
     private int originChunkX;
@@ -189,18 +193,36 @@ public final class MapCanvas {
                 }
             }
         }
-        if (this.initialized) this.texture.upload();
+        if (this.initialized) this.upload();
     }
 
     public MapCanvas(Identifier textureId) {
         this.textureId = textureId;
         this.image = new NativeImage(PIXELS, PIXELS, false);
-        this.texture = new DynamicTexture(() -> "aleeve_atlas world map", this.image);
     }
 
     public void register() {
-        Minecraft.getInstance().getTextureManager().register(this.textureId, this.texture);
+        if (this.resources == null) {
+            this.resources = TextureResources.from2dImage(
+                    () -> "aleeve_atlas world map",
+                    this.image,
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+        } else {
+            this.image.writeToGpuTexture(
+                    RenderSystem.getDevice().createCommandEncoder(),
+                    this.resources.texture());
+        }
+        Minecraft.getInstance().getTextureManager()
+                .registerProvider(this.textureId, new ExternalTextureProvider(this.resources));
         this.initialized = true;
+    }
+
+    private void upload() {
+        if (this.initialized && this.resources != null) {
+            this.image.writeToGpuTexture(
+                    RenderSystem.getDevice().createCommandEncoder(),
+                    this.resources.texture());
+        }
     }
 
     /// 资源重载后标记为未初始化，使下次打开世界地图时重新注册纹理。
@@ -316,7 +338,7 @@ public final class MapCanvas {
             }
         }
         if (changed && this.initialized) {
-            this.texture.upload();
+            this.upload();
         }
     }
 
@@ -332,7 +354,7 @@ public final class MapCanvas {
         this.drawnVersions.keySet().removeIf(this::outsideCanvas);
         this.drawEdgeStrips(cache, shiftChunksX, shiftChunksZ);
         if (this.initialized) {
-            this.texture.upload();
+            this.upload();
         }
     }
 
@@ -422,7 +444,7 @@ public final class MapCanvas {
             }
         }
         if (this.initialized) {
-            this.texture.upload();
+            this.upload();
         }
     }
 
@@ -477,17 +499,20 @@ public final class MapCanvas {
     public void close() {
         this.requestedOverview = null;
         this.drawnOverview = null;
-        if (!this.initialized) {
-            return;
-        }
         try {
-            Minecraft.getInstance().getTextureManager().release(this.textureId);
+            if (this.initialized) {
+                Minecraft.getInstance().getTextureManager().release(this.textureId);
+            }
         } catch (Exception e) {
             LOGGER.warn("Failed to release world map canvas", e);
         } finally {
             this.initialized = false;
             // 关闭后画布内容失效，重新打开时必须走全量重绘。
             this.positioned = false;
+            if (this.resources != null) {
+                this.resources.close();
+                this.resources = null;
+            }
         }
     }
 }

@@ -103,7 +103,7 @@
 
 ### FTB Teams 与 FTB Chunks 联动
 
-本分支面向 Minecraft 26.3。FTB Teams / FTB Chunks 尚未提供对应版本，暂不包含可选联动；使用原版 `/team`，并保留 AnvilLib-Integration 的队伍提供者和领地 API。
+本分支面向 Minecraft 26.4。FTB Teams / FTB Chunks 尚未提供对应版本，暂不包含可选联动；使用原版 `/team`，并保留 AnvilLib-Integration 的队伍提供者和领地 API。
 
 ## 六、 数据存储与技术说明（服主 / 开发者参考）
 

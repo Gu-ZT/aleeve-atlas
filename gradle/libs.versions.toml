@@ -1,18 +1,18 @@
 [versions]
-minecraft = "26.3"
-neoForge = "26.3.0.100"
-modDevGradle = "2.0.148"
-anvillib = "2.0.0+snapshot.598"
+minecraft = "26.4"
+neoForge = "26.4.0.0-beta"
+modDevGradle = "2.0.150"
+anvillib = "2.0.1+snapshot.718"
 
 [libraries]
-anvillib-codec = { group = "dev.anvilcraft.lib", name = "anvillib-codec-neoforge-26.3", version.ref = "anvillib" }
-anvillib-network = { group = "dev.anvilcraft.lib", name = "anvillib-network-neoforge-26.3", version.ref = "anvillib" }
-anvillib-config = { group = "dev.anvilcraft.lib", name = "anvillib-config-neoforge-26.3", version.ref = "anvillib" }
-anvillib-integration = { group = "dev.anvilcraft.lib", name = "anvillib-integration-neoforge-26.3", version.ref = "anvillib" }
-anvillib-util = { group = "dev.anvilcraft.lib", name = "anvillib-util-neoforge-26.3", version.ref = "anvillib" }
-anvillib-wheel = { group = "dev.anvilcraft.lib", name = "anvillib-wheel-neoforge-26.3", version.ref = "anvillib" }
+anvillib-codec = { group = "dev.anvilcraft.lib", name = "anvillib-codec-neoforge-26.4", version.ref = "anvillib" }
+anvillib-network = { group = "dev.anvilcraft.lib", name = "anvillib-network-neoforge-26.4", version.ref = "anvillib" }
+anvillib-config = { group = "dev.anvilcraft.lib", name = "anvillib-config-neoforge-26.4", version.ref = "anvillib" }
+anvillib-integration = { group = "dev.anvilcraft.lib", name = "anvillib-integration-neoforge-26.4", version.ref = "anvillib" }
+anvillib-util = { group = "dev.anvilcraft.lib", name = "anvillib-util-neoforge-26.4", version.ref = "anvillib" }
+anvillib-wheel = { group = "dev.anvilcraft.lib", name = "anvillib-wheel-neoforge-26.4", version.ref = "anvillib" }
 
-anvillib-rendering = { group = "dev.anvilcraft.lib", name = "anvillib-rendering-neoforge-26.3", version.ref = "anvillib" }
+anvillib-rendering = { group = "dev.anvilcraft.lib", name = "anvillib-rendering-neoforge-26.4", version.ref = "anvillib" }
 
 [plugins]
 modDevGradle = { id = "net.neoforged.moddev", version.ref = "modDevGradle" }

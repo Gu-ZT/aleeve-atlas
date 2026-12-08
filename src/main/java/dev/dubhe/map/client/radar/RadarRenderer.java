@@ -14,10 +14,10 @@ import dev.dubhe.map.sync.ClientPlayerPositions;
 import dev.dubhe.map.team.TeamProviders;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -326,9 +326,9 @@ public final class RadarRenderer {
         graphics.pose().translate((float) (screenX - HEAD_SIZE / 2.0),
                 (float) (screenZ - HEAD_SIZE / 2.0));
         // 玩家皮肤纹理中头部正面区域为 (8, 8, 8, 8)，帽子层为 (40, 8, 8, 8)。
-        graphics.blit(RenderPipelines.GUI_TEXTURED, skinTexture, 0, 0, 8.0F, 8.0F,
+        graphics.blit(GuiPipeline.TEXTURED, skinTexture, 0, 0, 8.0F, 8.0F,
                 HEAD_SIZE, HEAD_SIZE, 8, 8, 64, 64);
-        graphics.blit(RenderPipelines.GUI_TEXTURED, skinTexture, 0, 0, 40.0F, 8.0F,
+        graphics.blit(GuiPipeline.TEXTURED, skinTexture, 0, 0, 40.0F, 8.0F,
                 HEAD_SIZE, HEAD_SIZE, 8, 8, 64, 64);
         graphics.pose().popMatrix();
     }

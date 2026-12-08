@@ -1,6 +1,8 @@
 package dev.dubhe.map.client.map;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import dev.dubhe.map.config.MapColorScheme;
 import dev.dubhe.map.cartography.ImportedMapStore;
 import dev.dubhe.map.cartography.MapSnapshot;
@@ -10,10 +12,12 @@ import dev.dubhe.map.map.ChunkColorizer;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapPalette;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,7 +41,7 @@ public final class MapTexture {
     /// 是否存在待上传的像素改动。
     private boolean dirty;
 
-    private final DynamicTexture texture;
+    private @Nullable TextureResources resources;
     private final NativeImage image;
     /// 以区块坐标索引的已采样数据。
     private final Map<Long, ChunkMapData> source = new HashMap<>();
@@ -64,12 +68,22 @@ public final class MapTexture {
     public MapTexture(Identifier textureId) {
         this.textureId = textureId;
         this.image = new NativeImage(PIXELS, PIXELS, false);
-        this.texture = new DynamicTexture(() -> "aleeve_atlas minimap", this.image);
     }
 
     /// 注册纹理到纹理管理器；须在客户端资源管理器可用后调用。
     public void register() {
-        Minecraft.getInstance().getTextureManager().register(this.textureId, this.texture);
+        if (this.resources == null) {
+            this.resources = TextureResources.from2dImage(
+                    () -> "aleeve_atlas minimap",
+                    this.image,
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+        } else {
+            this.image.writeToGpuTexture(
+                    RenderSystem.getDevice().createCommandEncoder(),
+                    this.resources.texture());
+        }
+        Minecraft.getInstance().getTextureManager()
+                .registerProvider(this.textureId, new ExternalTextureProvider(this.resources));
         this.initialized = true;
     }
 
@@ -267,22 +281,27 @@ public final class MapTexture {
     }
 
     private void upload() {
-        if (this.initialized) {
-            this.texture.upload();
+        if (this.initialized && this.resources != null) {
+            this.image.writeToGpuTexture(
+                    RenderSystem.getDevice().createCommandEncoder(),
+                    this.resources.texture());
         }
     }
 
     /// 释放纹理：从纹理管理器注销并关闭，避免注册表残留已关闭对象。
     public void close() {
-        if (!this.initialized) {
-            return;
-        }
         try {
-            Minecraft.getInstance().getTextureManager().release(this.textureId);
+            if (this.initialized) {
+                Minecraft.getInstance().getTextureManager().release(this.textureId);
+            }
         } catch (Exception e) {
             LOGGER.warn("Failed to release minimap texture", e);
         } finally {
             this.initialized = false;
+            if (this.resources != null) {
+                this.resources.close();
+                this.resources = null;
+            }
         }
     }
 }

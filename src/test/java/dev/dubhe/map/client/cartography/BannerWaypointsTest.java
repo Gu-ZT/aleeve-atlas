@@ -3,6 +3,7 @@ package dev.dubhe.map.client.cartography;
 import dev.dubhe.map.cartography.BannerMarker;
 import dev.dubhe.map.waypoint.WaypointStore;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.CommonColors;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
@@ -25,7 +26,7 @@ class BannerWaypointsTest {
             var waypoint = BannerWaypoints.missing(List.of(marker), store).getFirst();
             assertEquals(marker.pos(), waypoint.pos());
             assertEquals("example", waypoint.name());
-            assertEquals(0xFF000000 | color.getTextureDiffuseColor(), waypoint.colorArgb());
+            assertEquals(0xFF000000 | CommonColors.TEXTURE_TINT_COLORS.pick(color), waypoint.colorArgb());
             assertTrue(waypoint.enabled());
             assertFalse(waypoint.deathPoint());
             assertFalse(waypoint.shareable());

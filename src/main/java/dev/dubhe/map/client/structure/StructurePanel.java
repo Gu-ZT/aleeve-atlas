@@ -149,7 +149,7 @@ public final class StructurePanel {
         if (store != null && store.revision() != this.revision) {
             this.refresh();
         }
-        this.buttons.forEach(b -> b.visible = this.open);
+        this.buttons.forEach(b -> b.setVisible(this.open));
         if (this.filter == null || this.favorites == null || this.follow == null || this.locate == null || this.favorite == null) {
             return;
         }
@@ -175,6 +175,10 @@ public final class StructurePanel {
 
     private int visibleRows() {
         return Math.max(0, (this.listBottom - 106) / 24);
+    }
+
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        this.extractRenderState(graphics, graphics.mouseX(), graphics.mouseY());
     }
 
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {

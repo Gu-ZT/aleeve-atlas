@@ -1,6 +1,5 @@
 package dev.dubhe.map.client.map;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.client.profiling.AtlasProfiling;
 import dev.dubhe.map.client.radar.RadarRenderer;
@@ -13,13 +12,12 @@ import dev.dubhe.map.config.MinimapShape;
 import dev.dubhe.map.ping.PingRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.state.gui.BlitRenderState;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.util.Mth;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -78,9 +76,9 @@ public final class MinimapRenderer {
         float centerX = x + size / 2.0F;
         float centerY = y + size / 2.0F;
 
-        final RenderPipeline mapPipeline = circular
-                ? AtlasRenderPipelines.MINIMAP_CIRCLE
-                : RenderPipelines.GUI_TEXTURED;
+        final GuiPipeline mapPipeline = circular
+                ? AtlasRenderPipelines.MINIMAP_CIRCLE_GUI
+                : GuiPipeline.TEXTURED;
 
         // 方形形态旋转后四角会越出小地图边界，需用裁剪区限制。
         // 裁剪必须在旋转前启用：enableScissor 按当前 pose 变换矩形，
@@ -112,7 +110,7 @@ public final class MinimapRenderer {
         // UV 跨度保持小数，与雷达和区块网格使用同一覆盖范围，缩放动画不会逐方块跳动。
         var mapTexture = minecraft.getTextureManager().getTexture(texture.textureId());
         graphics.submitGuiElementRenderState(new BlitRenderState(mapPipeline,
-                TextureSetup.singleTexture(mapTexture.getTextureView(), mapTexture.getSampler()),
+                TextureSetup.singleTexture(mapTexture.textureView(), mapTexture.sampler()),
                 new Matrix3x2f(graphics.pose()), 0, 0, drawSize, drawSize,
                 uvStartX / MapTexture.PIXELS, (float) ((uvStartX + uvSize) / MapTexture.PIXELS),
                 uvStartZ / MapTexture.PIXELS, (float) ((uvStartZ + uvSize) / MapTexture.PIXELS),
@@ -143,7 +141,7 @@ public final class MinimapRenderer {
         int overlayY = y - BORDER_EXPANSION_PIXELS;
         int tint = encodeOverlayTint(circular, size,
                 BORDER_EXPANSION_PIXELS);
-        graphics.blit(AtlasRenderPipelines.MINIMAP_OVERLAY, OVERLAY_TEXTURE,
+        graphics.blit(AtlasRenderPipelines.MINIMAP_OVERLAY_GUI, OVERLAY_TEXTURE,
                 overlayX, overlayY, 0.0F, 0.0F, overlaySize, overlaySize,
                 2, 2, 2, 2, tint);
 
@@ -186,7 +184,7 @@ public final class MinimapRenderer {
             return 1.0F;
         }
         int light = minecraft.level.getMaxLocalRawBrightness(minecraft.player.blockPosition());
-        float normalized = Mth.clamp(light / 15.0F, 0.0F, 1.0F);
+        float normalized = Math.clamp(light / 15.0F, 0.0F, 1.0F);
         return 0.35F + 0.65F * normalized;
     }
 

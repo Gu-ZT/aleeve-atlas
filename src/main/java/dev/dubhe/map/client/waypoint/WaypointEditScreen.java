@@ -203,7 +203,7 @@ public final class WaypointEditScreen extends Screen {
 
     private void setPosition(AbstractWidget widget, int y, int contentBottom) {
         widget.setY(y);
-        widget.visible = y >= CONTENT_TOP && y + widget.getHeight() <= contentBottom;
+        widget.setVisible(y >= CONTENT_TOP && y + widget.getHeight() <= contentBottom);
     }
 
     /// 校验并保存；新建走 add，编辑走 update，以复用现有同步策略。
@@ -299,7 +299,7 @@ public final class WaypointEditScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
         graphics.fill(0, 0, width, height, 0xC0101010);
         final int left = width / 2 - FORM_WIDTH / 2;
         graphics.text(font, title, left, 8, 0xFFFFFFFF, true);
@@ -318,11 +318,11 @@ public final class WaypointEditScreen extends Screen {
         if (this.errorMessage != null) {
             graphics.centeredText(font, this.errorMessage, width / 2, height - 44, 0xFFFF5555);
         }
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        super.extractRenderState(graphics);
         // 色板直接绘制几何色块，避免依赖字体中的方块字形或源码的非 ASCII 字符解码。
         for (int index = 0; index < this.paletteButtons.size(); index++) {
             Button button = this.paletteButtons.get(index);
-            if (!button.visible) continue;
+            if (!button.isVisible()) continue;
             int x = button.getX() + 6;
             int y = button.getY() + 4;
             if ((this.previewColor & 0xFFFFFF) == PALETTE[index]) {

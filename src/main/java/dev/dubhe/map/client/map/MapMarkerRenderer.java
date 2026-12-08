@@ -1,8 +1,8 @@
 package dev.dubhe.map.client.map;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import dev.dubhe.map.AleeveAtlas;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
 
 /// 地图标记的解析几何绘制。
@@ -17,25 +17,25 @@ public final class MapMarkerRenderer {
     /// 绘制圆点标记。
     public static void drawDot(GuiGraphicsExtractor graphics, double centerX, double centerY,
             int size, int color) {
-        blit(graphics, AtlasRenderPipelines.MAP_MARKER_DOT, centerX, centerY, size, color);
+        blit(graphics, AtlasRenderPipelines.MAP_MARKER_DOT_GUI, centerX, centerY, size, color);
     }
 
     /// 绘制光滑菱形标记。
     public static void drawDiamond(GuiGraphicsExtractor graphics, double centerX, double centerY,
             int size, int color) {
-        blit(graphics, AtlasRenderPipelines.MAP_MARKER_DIAMOND, centerX, centerY, size, color);
+        blit(graphics, AtlasRenderPipelines.MAP_MARKER_DIAMOND_GUI, centerX, centerY, size, color);
     }
 
     /// 绘制带深色描边的光滑叉形标记。
     public static void drawCross(GuiGraphicsExtractor graphics, double centerX, double centerY,
             int size, int color) {
-        blit(graphics, AtlasRenderPipelines.MAP_MARKER_CROSS, centerX, centerY, size, color);
+        blit(graphics, AtlasRenderPipelines.MAP_MARKER_CROSS_GUI, centerX, centerY, size, color);
     }
 
     /// 绘制抗锯齿临时标点波纹。
     public static void drawRipple(GuiGraphicsExtractor graphics, double centerX, double centerY,
             int size, int color) {
-        blit(graphics, AtlasRenderPipelines.MAP_PING_RIPPLE, centerX, centerY, size, color);
+        blit(graphics, AtlasRenderPipelines.MAP_PING_RIPPLE_GUI, centerX, centerY, size, color);
     }
 
     /// 计算基础朝上箭头应旋转的角度，使其指向目标方向。
@@ -49,11 +49,11 @@ public final class MapMarkerRenderer {
         graphics.pose().pushMatrix();
         graphics.pose().translate((float) centerX, (float) centerY);
         graphics.pose().rotate((float) angleRadians);
-        blit(graphics, AtlasRenderPipelines.MAP_MARKER_ARROW, 0.0, 0.0, size, color);
+        blit(graphics, AtlasRenderPipelines.MAP_MARKER_ARROW_GUI, 0.0, 0.0, size, color);
         graphics.pose().popMatrix();
     }
 
-    private static void blit(GuiGraphicsExtractor graphics, RenderPipeline pipeline,
+    private static void blit(GuiGraphicsExtractor graphics, GuiPipeline pipeline,
             double centerX, double centerY, int size, int color) {
         int actualSize = Math.max(2, size);
         // 保留亚像素位置；奇数尺寸也必须精确居中，避免平移和缩放时逐像素跳动。

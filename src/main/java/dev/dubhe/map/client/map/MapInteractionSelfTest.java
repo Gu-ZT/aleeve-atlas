@@ -8,11 +8,13 @@ import dev.dubhe.map.config.AtlasClientConfigs;
 import dev.dubhe.map.config.MapColorScheme;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
+import dev.dubhe.map.mixin.GuiGraphicsExtractorAccessor;
 import dev.dubhe.map.ping.ClientPings;
 import dev.dubhe.map.ping.MapPingData;
 import dev.dubhe.map.waypoint.Waypoint;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
@@ -108,7 +110,7 @@ public final class MapInteractionSelfTest {
             openWheel(x, y);
             var wheel = minecraft.gui.screen();
             int before = ClientPings.active().size();
-            wheel.keyPressed(new KeyEvent(InputConstants.KEY_ESCAPE, 0, 0));
+            wheel.keyPressed(new KeyEvent(InputConstants.KEY_ESCAPE, 0, 0, false));
             wheel.mouseReleased(mouse(x, y, InputConstants.MOUSE_BUTTON_MIDDLE));
             require(minecraft.gui.screen() == map && ClientPings.active().size() == before,
                     "Escape must cancel without a ping");
@@ -149,10 +151,10 @@ public final class MapInteractionSelfTest {
             return;
         }
         selecting = false;
-        wheel.extractRenderState(event.getGuiGraphics(), (int) selectionX, (int) selectionY,
-                event.getPartialTick());
+        Minecraft minecraft = Minecraft.getInstance();
+        var renderState = ((GuiGraphicsExtractorAccessor) event.getGuiGraphics()).aleeveAtlas$getGuiRenderState();
+        wheel.extractRenderState(new GuiGraphicsExtractor(minecraft, renderState, (int) selectionX, (int) selectionY));
         if (step == 3) {
-            Minecraft minecraft = Minecraft.getInstance();
             Screenshot.grab(minecraft.gameDirectory, "atlas-wheel.png", minecraft.gameRenderer.mainRenderTarget(),
                     1, message -> LOGGER.info("Wheel screenshot: {}", message.getString()));
         }

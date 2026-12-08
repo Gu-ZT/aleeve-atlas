@@ -93,12 +93,12 @@ final class PingWheelMenu extends WheelScreen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
         this.disableFrostedBackground();
         if (this.parent != null) {
-            this.parent.extractRenderState(graphics, mouseX, mouseY, partialTick);
+            this.parent.extractRenderState(graphics);
         }
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        super.extractRenderState(graphics);
     }
 
     @Override

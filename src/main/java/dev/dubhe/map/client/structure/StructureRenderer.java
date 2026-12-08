@@ -5,7 +5,7 @@ import dev.dubhe.map.structure.StructureKind;
 import dev.dubhe.map.structure.StructureRecord;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.data.AtlasIds;
 import net.minecraft.network.chat.Component;
 
@@ -28,7 +28,7 @@ public final class StructureRenderer {
             graphics.fill(-9, -9, 9, 9, 0xCCFFD45A);
             graphics.fill(-8, -8, 8, 8, 0xDD202020);
         }
-        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, -ICON_SIZE / 2, -ICON_SIZE / 2, ICON_SIZE, ICON_SIZE);
+        graphics.blitSprite(GuiPipeline.TEXTURED, sprite, -ICON_SIZE / 2, -ICON_SIZE / 2, ICON_SIZE, ICON_SIZE);
         graphics.pose().popMatrix();
     }
 

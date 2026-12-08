@@ -4,7 +4,7 @@ import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.config.PlayerIndicatorType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.data.AtlasIds;
 import net.minecraft.resources.Identifier;
 import org.joml.Matrix3x2f;
@@ -22,7 +22,7 @@ final class PlayerIndicatorRenderer {
         graphics.pose().pushMatrix();
         graphics.pose().mul(transform(x, y, playerYaw, mapRotation, scale));
         switch (type) {
-            case ANTIALIASED_DROPLET -> graphics.blit(AtlasRenderPipelines.PLAYER_DROPLET,
+            case ANTIALIASED_DROPLET -> graphics.blit(AtlasRenderPipelines.PLAYER_DROPLET_GUI,
                     WHITE_TEXTURE, -16, -16, 0f, 0f, 32, 32, 2, 2, 2, 2, -1);
             case VANILLA -> drawVanilla(graphics);
         }
@@ -47,11 +47,11 @@ final class PlayerIndicatorRenderer {
         for (int offsetY = -1; offsetY <= 1; offsetY++) {
             for (int offsetX = -1; offsetX <= 1; offsetX++) {
                 if (offsetX != 0 || offsetY != 0) {
-                    graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite,
+                    graphics.blitSprite(GuiPipeline.TEXTURED, sprite,
                             -6 + offsetX, -6 + offsetY, 12, 12, 0xFF000000);
                 }
             }
         }
-        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, -6, -6, 12, 12);
+        graphics.blitSprite(GuiPipeline.TEXTURED, sprite, -6, -6, 12, 12);
     }
 }
