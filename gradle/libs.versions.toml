@@ -1,8 +1,8 @@
 [versions]
 minecraft = "26.4"
-neoForge = "26.4.0.0-beta"
+neoForge = "26.4.0.21-beta"
 modDevGradle = "2.0.150"
-anvillib = "2.0.1+snapshot.718"
+anvillib = "2.0.1+snapshot.728"
 
 [libraries]
 anvillib-codec = { group = "dev.anvilcraft.lib", name = "anvillib-codec-neoforge-26.4", version.ref = "anvillib" }

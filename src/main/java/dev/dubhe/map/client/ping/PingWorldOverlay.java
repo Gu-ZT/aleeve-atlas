@@ -15,7 +15,7 @@ import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderHudEvent;
 
 /// 游戏内 3D 视界临时标点覆层。
 @EventBusSubscriber(modid = AleeveAtlas.MOD_ID, value = Dist.CLIENT)
@@ -28,7 +28,7 @@ public final class PingWorldOverlay {
     }
 
     @SubscribeEvent
-    public static void onRenderGui(RenderGuiEvent.Pre event) {
+    public static void onRenderGui(RenderHudEvent.Pre event) {
         if (!MinimapPingAPI.isWorldPingsEnabled()) {
             return;
         }

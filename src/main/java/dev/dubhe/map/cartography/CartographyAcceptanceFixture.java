@@ -23,7 +23,8 @@ public final class CartographyAcceptanceFixture {
         if (System.getenv("ALEEVE_ATLAS_CARTOGRAPHY_TEST") != null) AleeveAtlas.CONFIG.sync.enabled = false;
     }
     @SubscribeEvent public static void login(PlayerEvent.PlayerLoggedInEvent event) {
-        if (System.getenv("ALEEVE_ATLAS_CARTOGRAPHY_TEST") == null || !(event.getEntity() instanceof ServerPlayer player)) return;
+        if (System.getenv("ALEEVE_ATLAS_CARTOGRAPHY_TEST") == null) return;
+        ServerPlayer player = event.getEntity();
         player.getInventory().clearContent();
         player.getInventory().setSelectedSlot(0);
         player.setGameMode(GameType.SURVIVAL);

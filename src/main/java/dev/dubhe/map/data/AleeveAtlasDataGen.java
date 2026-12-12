@@ -12,6 +12,6 @@ public final class AleeveAtlasDataGen {
 
     @SubscribeEvent
     public static void gatherData(GatherDataEvent.Client event) {
-        event.addProvider(new AleeveAtlasLanguageProvider(event.getGenerator().getPackOutput()));
+        event.addProvider(AleeveAtlasLanguageProvider::new);
     }
 }

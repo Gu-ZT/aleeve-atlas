@@ -19,9 +19,7 @@ public final class ServerPayloadHandler {
 
     @SubscribeEvent
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
+        ServerPlayer player = event.getEntity();
         var config = AleeveAtlas.CONFIG;
         String mapCacheId = MapCacheIdentity.get(player.level().getServer().overworld()).id();
         PacketDistributor.sendToPlayer(player,
@@ -34,9 +32,7 @@ public final class ServerPayloadHandler {
     /// 玩家断开后清理其未收齐的摘要批次聚合，避免服务端内存残留。
     @SubscribeEvent
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
+        ServerPlayer player = event.getEntity();
         ServerMapSync.clear(player.getUUID());
         PlayerPositionHandler.remove(player);
     }
