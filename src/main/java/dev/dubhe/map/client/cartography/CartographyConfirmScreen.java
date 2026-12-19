@@ -130,6 +130,11 @@ public final class CartographyConfirmScreen extends Screen {
         super.extractRenderState(graphics);
     }
 
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        // 背景已自行填充，避免父类菜单背景模糊影响页面内容。
+    }
+
     @Override public void onClose() { this.minecraft.gui.setScreen(this.parent); }
     @Override public boolean isPauseScreen() { return false; }
 

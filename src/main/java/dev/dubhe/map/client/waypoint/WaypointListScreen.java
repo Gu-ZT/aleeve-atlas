@@ -237,6 +237,11 @@ public final class WaypointListScreen extends Screen {
         super.extractRenderState(graphics);
     }
 
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        // 背景已自行填充，避免父类菜单背景模糊影响页面内容。
+    }
+
     private void drawWaypointLabel(GuiGraphicsExtractor graphics, Waypoint waypoint, int y,
             int mouseX, int mouseY) {
         int labelX = 14;

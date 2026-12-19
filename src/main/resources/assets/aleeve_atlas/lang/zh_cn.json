@@ -357,6 +357,8 @@
   "aleeve_atlas.configuration.caves.zoom.tooltip": "启用独立洞穴视野后使用的缩放比例（1.0 ~ 4.0）。洞穴内的缩放快捷键只修改此值。",
   "aleeve_atlas.configuration.radar.name_display": "实体名称",
   "aleeve_atlas.configuration.radar.name_display.tooltip": "关闭、始终显示，或按住玩家列表键（默认 Tab）时显示。聊天等输入界面不会触发按住模式。",
+  "aleeve_atlas.configuration.radar.name_scale": "实体名称大小",
+  "aleeve_atlas.configuration.radar.name_scale.tooltip": "小地图和世界地图上实体名称文本的缩放倍率（0.5 ~ 2.0）。",
   "aleeve_atlas.configuration.radar.dot_shape": "雷达点形状",
   "aleeve_atlas.configuration.radar.dot_shape.tooltip": "圆形或菱形。玩家头像和生物图标不受影响。",
   "aleeve_atlas.configuration.radar.dot_size": "雷达点大小",
