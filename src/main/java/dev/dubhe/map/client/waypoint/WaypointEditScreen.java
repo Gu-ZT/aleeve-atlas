@@ -333,6 +333,11 @@ public final class WaypointEditScreen extends Screen {
         }
     }
 
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        // 背景已自行填充，避免父类菜单背景模糊影响页面内容。
+    }
+
     private void drawLabel(GuiGraphicsExtractor graphics, Component text, int x, int y) {
         if (y >= CONTENT_TOP && y + 9 <= height - 52) {
             graphics.text(font, text, x, y, 0xFFAAAAAA, true);
