@@ -553,30 +553,48 @@ public final class WorldMapScreen extends Screen {
         List<TerritoryGroup> hoveredGroups = hovered == null ? List.of()
                 : registry.hitAt(dimension, hovered);
 
+        int minChunkX = (int) Math.floor((this.centerX - width / 2.0 / this.pixelsPerChunk) / ChunkMapData.SIZE) - 1;
+        int maxChunkX = (int) Math.floor((this.centerX + width / 2.0 / this.pixelsPerChunk) / ChunkMapData.SIZE) + 1;
+        int minChunkZ = (int) Math.floor((this.centerZ - height / 2.0 / this.pixelsPerChunk) / ChunkMapData.SIZE) - 1;
+        int maxChunkZ = (int) Math.floor((this.centerZ + height / 2.0 / this.pixelsPerChunk) / ChunkMapData.SIZE) + 1;
+        int refChunkX = Math.floorDiv((int) Math.floor(this.centerX), ChunkMapData.SIZE);
+        int refChunkZ = Math.floorDiv((int) Math.floor(this.centerZ), ChunkMapData.SIZE);
+        float originX = (float) (this.width / 2.0 + (refChunkX * (double) ChunkMapData.SIZE - this.centerX) * this.pixelsPerChunk);
+        float originZ = (float) (this.height / 2.0 + (refChunkZ * (double) ChunkMapData.SIZE - this.centerZ) * this.pixelsPerChunk);
+        float chunkScale = ChunkMapData.SIZE * this.pixelsPerChunk;
+
         for (TerritoryGroup group : groups) {
             int fill = withOpacity(group.themeColorRgb(), group.fillOpacity());
             boolean highlighted = hoveredGroups.contains(group);
             int border = highlighted ? 0xFFFFFFFF : group.borderStyle().colorArgb();
-            // 填充：按横向连续路段批量绘制，减少绘制调用。
-            for (TerritoryRuns.Run run : TerritoryRuns.of(group.chunks())) {
-                // 按整段两端计算矩形：放大后单个区块可能超出视口，
-                // 若按首区块可见性判断会整段跳过，导致放大地图时领地消失。
-                int[] span = this.runScreenRect(run);
-                int left = Math.max(0, span[0]);
-                int top = Math.max(0, span[1]);
-                int right = Math.min(this.width, span[0] + span[2]);
-                int bottom = Math.min(this.height, span[1] + span[3]);
-                if (right > left && bottom > top) {
-                    graphics.fill(left, top, right, bottom, fill);
-                }
-            }
-            // 边框：仅在与非领地交界处逐区块描边。
-            for (ChunkPos chunk : group.chunks()) {
-                int[] rect = this.chunkScreenRect(chunk);
-                if (rect == null) {
+            // 填充：在共享区块空间矩阵中绘制合并后的二维矩形，消除内部接缝与取整抖动。
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(originX, originZ);
+            graphics.pose().scale(chunkScale, chunkScale);
+            for (TerritoryRuns.Rect rect : TerritoryRuns.rects(group.chunks())) {
+                if (rect.endX() < minChunkX || rect.startX() > maxChunkX
+                        || rect.endZ() < minChunkZ || rect.startZ() > maxChunkZ) {
                     continue;
                 }
-                this.drawChunkOutline(graphics, group, chunk, rect, border);
+                int sx = Math.max(rect.startX(), minChunkX);
+                int ex = Math.min(rect.endX(), maxChunkX);
+                int sz = Math.max(rect.startZ(), minChunkZ);
+                int ez = Math.min(rect.endZ(), maxChunkZ);
+                graphics.fill(sx - refChunkX, sz - refChunkZ,
+                        ex - refChunkX + 1, ez - refChunkZ + 1, fill);
+            }
+            graphics.pose().popMatrix();
+            // 边框：仅在与非领地交界处描边，边界与填充共用亚像素坐标。
+            for (ChunkPos chunk : group.chunks()) {
+                if (chunk.x < minChunkX || chunk.x > maxChunkX
+                        || chunk.z < minChunkZ || chunk.z > maxChunkZ) {
+                    continue;
+                }
+                double left = originX + (double) chunkScale * (chunk.x - refChunkX);
+                double right = originX + (double) chunkScale * (chunk.x + 1 - refChunkX);
+                double top = originZ + (double) chunkScale * (chunk.z - refChunkZ);
+                double bottom = originZ + (double) chunkScale * (chunk.z + 1 - refChunkZ);
+                this.drawChunkOutline(graphics, group, chunk, left, top, right, bottom, border);
             }
         }
 
@@ -691,74 +709,81 @@ public final class WorldMapScreen extends Screen {
     }
 
     /// 区块在屏幕上的矩形：`[x, y, width, height]`；完全不可见时返回 null。
-    /// 连续路段的屏幕矩形（不裁剪）：用于把整段填充裁到视口内。
-    private int[] runScreenRect(TerritoryRuns.Run run) {
-        double leftWorld = (run.startX() << 4);
-        double rightWorld = ((run.endX() + 1) << 4);
-        double topWorld = (run.z() << 4);
-        double bottomWorld = ((run.z() + 1) << 4);
-        int x = (int) Math.round(width / 2.0 + (leftWorld - this.centerX) * this.pixelsPerChunk);
-        int y = (int) Math.round(height / 2.0 + (topWorld - this.centerZ) * this.pixelsPerChunk);
-        int x2 = (int) Math.round(width / 2.0 + (rightWorld - this.centerX) * this.pixelsPerChunk);
-        int y2 = (int) Math.round(height / 2.0 + (bottomWorld - this.centerZ) * this.pixelsPerChunk);
-        return new int[] { x, y, x2 - x, y2 - y };
-    }
-
     private int[] chunkScreenRect(ChunkPos chunk) {
-        double centerChunkX = (chunk.x << 4) + 8.0;
-        double centerChunkZ = (chunk.z << 4) + 8.0;
-        double screenX = width / 2.0 + (centerChunkX - this.centerX) * this.pixelsPerChunk;
-        double screenY = height / 2.0 + (centerChunkZ - this.centerZ) * this.pixelsPerChunk;
-        int size = Math.max(1, Math.round(ChunkMapData.SIZE * this.pixelsPerChunk));
-        int x = (int) Math.round(screenX) - size / 2;
-        int y = (int) Math.round(screenY) - size / 2;
-        if (x + size < 0 || x > width || y + size < 0 || y > height) {
+        double leftWorld = (chunk.x << 4);
+        double rightWorld = ((chunk.x + 1) << 4);
+        double topWorld = (chunk.z << 4);
+        double bottomWorld = ((chunk.z + 1) << 4);
+        double left = width / 2.0 + (leftWorld - this.centerX) * this.pixelsPerChunk;
+        double top = height / 2.0 + (topWorld - this.centerZ) * this.pixelsPerChunk;
+        double right = width / 2.0 + (rightWorld - this.centerX) * this.pixelsPerChunk;
+        double bottom = height / 2.0 + (bottomWorld - this.centerZ) * this.pixelsPerChunk;
+        if (right < 0 || left > width || bottom < 0 || top > height) {
             return null;
         }
-        return new int[] { x, y, size, size };
+        int x = (int) Math.round(left);
+        int y = (int) Math.round(top);
+        int x2 = (int) Math.round(right);
+        int y2 = (int) Math.round(bottom);
+        return new int[] { x, y, Math.max(1, x2 - x), Math.max(1, y2 - y) };
     }
 
     /// 仅在领地与非领地交界处描边。
     private void drawChunkOutline(GuiGraphics graphics, TerritoryGroup group, ChunkPos chunk,
-            int[] rect, int color) {
-        int borderWidth = Math.max(1, Math.round(group.borderStyle().width()));
+            double left, double top, double right, double bottom, int color) {
+        double sizeX = right - left;
+        double sizeZ = bottom - top;
+        double borderWidth = Math.min(Math.max(1.0, group.borderStyle().width()), Math.min(sizeX, sizeZ));
         boolean dashed = group.borderStyle().dashed();
         Set<ChunkPos> chunks = group.chunks();
-        int x = rect[0];
-        int y = rect[1];
-        int size = rect[2];
         if (!chunks.contains(new ChunkPos(chunk.x, chunk.z - 1))) {
-            this.drawBorderSegment(graphics, x, y, size, borderWidth, color, dashed, true);
+            this.drawBorderSegment(graphics, left, top, sizeX, borderWidth, color, dashed, true);
         }
         if (!chunks.contains(new ChunkPos(chunk.x, chunk.z + 1))) {
-            this.drawBorderSegment(graphics, x, y + size - borderWidth, size, borderWidth, color,
+            this.drawBorderSegment(graphics, left, bottom - borderWidth, sizeX, borderWidth, color,
                     dashed, true);
         }
         if (!chunks.contains(new ChunkPos(chunk.x - 1, chunk.z))) {
-            this.drawBorderSegment(graphics, x, y, borderWidth, size, color, dashed, false);
+            this.drawBorderSegment(graphics, left, top, borderWidth, sizeZ, color, dashed, false);
         }
         if (!chunks.contains(new ChunkPos(chunk.x + 1, chunk.z))) {
-            this.drawBorderSegment(graphics, x + size - borderWidth, y, borderWidth, size, color,
+            this.drawBorderSegment(graphics, right - borderWidth, top, borderWidth, sizeZ, color,
                     dashed, false);
         }
     }
 
     /// 绘制一段领地边框；虚线样式下按固定节距间隔填充。
-    private void drawBorderSegment(GuiGraphics graphics, int x, int y, int width, int height,
+    private void drawBorderSegment(GuiGraphics graphics, double x, double y, double width, double height,
             int color, boolean dashed, boolean horizontal) {
         if (!dashed) {
-            graphics.fill(x, y, x + width, y + height, color);
+            this.fillClippedWorldRect(graphics, x, y, width, height, color);
             return;
         }
-        int length = horizontal ? width : height;
-        for (int offset = 0; offset < length; offset += BORDER_DASH_PERIOD) {
-            int dashLength = Math.min(BORDER_DASH_LENGTH, length - offset);
+        double length = horizontal ? width : height;
+        for (double offset = 0.0; offset < length; offset += BORDER_DASH_PERIOD) {
+            double dashLength = Math.min(BORDER_DASH_LENGTH, length - offset);
             if (horizontal) {
-                graphics.fill(x + offset, y, x + offset + dashLength, y + height, color);
+                this.fillClippedWorldRect(graphics, x + offset, y, dashLength, height, color);
             } else {
-                graphics.fill(x, y + offset, x + width, y + offset + dashLength, color);
+                this.fillClippedWorldRect(graphics, x, y + offset, width, dashLength, color);
             }
         }
+    }
+
+    private void fillClippedWorldRect(GuiGraphics graphics, double x, double y, double width, double height,
+            int color) {
+        double left = Math.max(0.0, x);
+        double top = Math.max(0.0, y);
+        double right = Math.min(this.width, x + width);
+        double bottom = Math.min(this.height, y + height);
+        if (right <= left || bottom <= top) {
+            return;
+        }
+        graphics.pose().pushMatrix();
+        graphics.pose().translate((float) left, (float) top);
+        graphics.pose().scale((float) (right - left), (float) (bottom - top));
+        graphics.fill(0, 0, 1, 1, color);
+        graphics.pose().popMatrix();
     }
 
     /// 鼠标位置对应的区块；在世界地图外返回 null。

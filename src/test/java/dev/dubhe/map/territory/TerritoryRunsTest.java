@@ -64,5 +64,70 @@ class TerritoryRunsTest {
     @Test
     void emptySetHasNoRuns() {
         Assertions.assertTrue(TerritoryRuns.of(Set.of()).isEmpty());
+        Assertions.assertTrue(TerritoryRuns.rects(Set.of()).isEmpty());
+    }
+
+    @Test
+    void solidRectangleMergesIntoSingleRect() {
+        Set<ChunkPos> chunks = new HashSet<>();
+        for (int x = -2; x <= 3; x++) {
+            for (int z = 1; z <= 4; z++) {
+                chunks.add(new ChunkPos(x, z));
+            }
+        }
+        List<TerritoryRuns.Rect> rects = TerritoryRuns.rects(chunks);
+        Assertions.assertEquals(1, rects.size());
+        Assertions.assertEquals(new TerritoryRuns.Rect(-2, 3, 1, 4), rects.get(0));
+        Assertions.assertEquals(24, rects.get(0).area());
+    }
+
+    @Test
+    void lShapeMergesIntoTwoExactRects() {
+        Set<ChunkPos> chunks = Set.of(
+                new ChunkPos(0, 0), new ChunkPos(1, 0),
+                new ChunkPos(0, 1), new ChunkPos(1, 1),
+                new ChunkPos(0, 2));
+        List<TerritoryRuns.Rect> rects = TerritoryRuns.rects(chunks);
+        Assertions.assertEquals(List.of(
+                new TerritoryRuns.Rect(0, 1, 0, 1),
+                new TerritoryRuns.Rect(0, 0, 2, 2)), rects);
+        assertExactCoverage(chunks, rects);
+    }
+
+    @Test
+    void disjointAndGappedRowsDoNotMerge() {
+        Set<ChunkPos> chunks = Set.of(
+                new ChunkPos(0, 0), new ChunkPos(1, 0),
+                new ChunkPos(0, 2), new ChunkPos(1, 2),
+                new ChunkPos(5, 0), new ChunkPos(5, 1));
+        List<TerritoryRuns.Rect> rects = TerritoryRuns.rects(chunks);
+        Assertions.assertEquals(3, rects.size());
+        assertExactCoverage(chunks, rects);
+    }
+
+    @Test
+    void concaveShapePreservesExactCoverageWithoutOverlap() {
+        Set<ChunkPos> chunks = Set.of(
+                new ChunkPos(0, 0), new ChunkPos(1, 0), new ChunkPos(2, 0),
+                new ChunkPos(0, 1), new ChunkPos(2, 1),
+                new ChunkPos(0, 2), new ChunkPos(1, 2), new ChunkPos(2, 2));
+        List<TerritoryRuns.Rect> rects = TerritoryRuns.rects(chunks);
+        Assertions.assertEquals(4, rects.size());
+        assertExactCoverage(chunks, rects);
+    }
+
+    private static void assertExactCoverage(Set<ChunkPos> expected, List<TerritoryRuns.Rect> rects) {
+        Set<ChunkPos> covered = new HashSet<>();
+        int areaSum = 0;
+        for (TerritoryRuns.Rect rect : rects) {
+            areaSum += rect.area();
+            for (int z = rect.startZ(); z <= rect.endZ(); z++) {
+                for (int x = rect.startX(); x <= rect.endX(); x++) {
+                    Assertions.assertTrue(covered.add(new ChunkPos(x, z)), "重叠区块: " + x + "," + z);
+                }
+            }
+        }
+        Assertions.assertEquals(expected.size(), areaSum);
+        Assertions.assertEquals(expected, covered);
     }
 }

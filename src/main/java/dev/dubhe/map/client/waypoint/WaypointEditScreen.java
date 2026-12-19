@@ -334,6 +334,11 @@ public final class WaypointEditScreen extends Screen {
         }
     }
 
+    @Override
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        // 背景已自行填充，避免父类菜单背景模糊影响页面内容。
+    }
+
     private void drawLabel(GuiGraphics graphics, Component text, int x, int y) {
         if (y >= CONTENT_TOP && y + 9 <= height - 52) {
             graphics.drawString(font, text, x, y, 0xFFAAAAAA, true);
