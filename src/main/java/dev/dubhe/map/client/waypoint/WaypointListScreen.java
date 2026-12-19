@@ -233,6 +233,11 @@ public final class WaypointListScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 
+    @Override
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        // 背景已自行填充，避免父类菜单背景模糊影响页面内容。
+    }
+
     private void drawWaypointLabel(GuiGraphics graphics, Waypoint waypoint, int y,
             int mouseX, int mouseY) {
         int labelX = 14;
