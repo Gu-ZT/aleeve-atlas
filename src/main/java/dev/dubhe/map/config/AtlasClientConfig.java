@@ -158,6 +158,11 @@ public class AtlasClientConfig {
         @Comment("Show entity names: OFF, ALWAYS, or while holding the player-list key (Tab by default).")
         public RadarNameDisplay nameDisplay = RadarNameDisplay.OFF;
 
+        @Comment("Entity name text scale on the minimap and world map (0.5 ~ 2.0).")
+        @BoundedDiscrete(min = 0.5, max = 2.0)
+        @Slider(step = 0.05)
+        public double nameScale = 1.0;
+
         @Comment("Shape of radar dots. Entity icons and player heads keep their appearance.")
         public RadarDotShape dotShape = RadarDotShape.CIRCLE;
 

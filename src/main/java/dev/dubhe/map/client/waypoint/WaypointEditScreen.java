@@ -300,7 +300,6 @@ public final class WaypointEditScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        super.renderBackground(graphics, mouseX, mouseY, partialTick);
         graphics.fill(0, 0, width, height, 0xC0101010);
         final int left = width / 2 - FORM_WIDTH / 2;
         graphics.drawString(font, title, left, 8, 0xFFFFFFFF, true);
@@ -336,7 +335,7 @@ public final class WaypointEditScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // 旧版 Screen.render 会再次调用此方法；背景已提前绘制，避免模糊自己的标签。
+        // 背景已自行填充，避免父类菜单背景模糊影响页面内容。
     }
 
     private void drawLabel(GuiGraphics graphics, Component text, int x, int y) {

@@ -200,7 +200,8 @@ public final class RadarRenderer {
                 drawDot(graphics, screenX, screenY, dotSize, color, config.radar.dotShape);
             }
             if (showNames) {
-                drawName(graphics, minecraft, projection, entity, screenX, screenY, margin, opacity);
+                drawName(graphics, minecraft, projection, entity, screenX, screenY, margin, opacity,
+                        config.radar.nameScale);
             }
         }
     }
@@ -212,23 +213,45 @@ public final class RadarRenderer {
         return minecraft.screen == null && minecraft.options.keyPlayerList.isDown();
     }
 
+    static final double MIN_NAME_SCALE = 0.5;
+    static final double MAX_NAME_SCALE = 2.0;
+
+    record NameBox(double left, double top, double right, double bottom, double pad, float scale) {
+    }
+
+    static float nameScale(double configured) {
+        return (float) ConfigBounds.clamp(configured, MIN_NAME_SCALE, MAX_NAME_SCALE);
+    }
+
+    static NameBox layoutNameBox(double x, double y, double radius,
+            int textWidth, int textHeight, double configuredScale) {
+        float scale = nameScale(configuredScale);
+        double scaledWidth = textWidth * (double) scale;
+        double scaledHeight = textHeight * (double) scale;
+        double left = x - scaledWidth / 2.0;
+        double top = y + radius + 1.0;
+        return new NameBox(left, top, left + scaledWidth, top + scaledHeight, scale, scale);
+    }
+
     /// 名称必须完整落在地图内；圆形地图逐角检查，避免长标签穿过黑色边框。
+    /// 保留亚像素坐标并通过 pose 平移/缩放绘制，避免平移与缩放地图时名称逐像素抖动。
     private static void drawName(GuiGraphics graphics, Minecraft minecraft, MarkerProjection projection,
-            Entity entity, double x, double y, double radius, float opacity) {
+            Entity entity, double x, double y, double radius, float opacity, double configuredScale) {
         // 旧版字体渲染会把极低 alpha 视为未指定颜色，渐隐末尾不再提交文字。
         if (opacity <= 0.02F) return;
         String name = minecraft.font.plainSubstrByWidth(entity.getName().getString(), 120);
         int textWidth = minecraft.font.width(name);
-        int left = (int) Math.round(x - textWidth / 2.0);
-        int top = (int) Math.ceil(y + radius + 1.0);
-        int right = left + textWidth;
-        int bottom = top + minecraft.font.lineHeight;
-        if (!projection.contains(left - 1, top - 1, 0)
-                || !projection.contains(right + 1, top - 1, 0)
-                || !projection.contains(left - 1, bottom + 1, 0)
-                || !projection.contains(right + 1, bottom + 1, 0)) return;
-        graphics.fill(left - 1, top - 1, right + 1, bottom + 1, applyOpacity(0x88000000, opacity));
-        graphics.drawString(minecraft.font, name, left, top, applyOpacity(0xFFFFFFFF, opacity), false);
+        NameBox box = layoutNameBox(x, y, radius, textWidth, minecraft.font.lineHeight, configuredScale);
+        if (!projection.contains(box.left() - box.pad(), box.top() - box.pad(), 0)
+                || !projection.contains(box.right() + box.pad(), box.top() - box.pad(), 0)
+                || !projection.contains(box.left() - box.pad(), box.bottom() + box.pad(), 0)
+                || !projection.contains(box.right() + box.pad(), box.bottom() + box.pad(), 0)) return;
+        graphics.pose().pushPose();
+        graphics.pose().translate((float) box.left(), (float) box.top(), 0.0F);
+        graphics.pose().scale(box.scale(), box.scale(), 1.0F);
+        graphics.fill(-1, -1, textWidth + 1, minecraft.font.lineHeight + 1, applyOpacity(0x88000000, opacity));
+        graphics.drawString(minecraft.font, name, 0, 0, applyOpacity(0xFFFFFFFF, opacity), false);
+        graphics.pose().popPose();
     }
 
     /// 地图坐标转换与视口裁剪。
