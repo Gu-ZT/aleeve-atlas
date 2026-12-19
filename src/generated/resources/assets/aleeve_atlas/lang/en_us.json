@@ -138,6 +138,8 @@
   "aleeve_atlas.configuration.radar.max_radar_distance.tooltip": "Maximum radar detection distance in blocks.",
   "aleeve_atlas.configuration.radar.name_display": "Name Display",
   "aleeve_atlas.configuration.radar.name_display.tooltip": "Show entity names: OFF, ALWAYS, or while holding the player-list key (Tab by default).",
+  "aleeve_atlas.configuration.radar.name_scale": "Name Scale",
+  "aleeve_atlas.configuration.radar.name_scale.tooltip": "Entity name text scale on the minimap and world map (0.5 ~ 2.0).",
   "aleeve_atlas.configuration.radar.non_team_player_visibility": "Non-Team Player Visibility",
   "aleeve_atlas.configuration.radar.non_team_player_visibility.tooltip": "Visibility policy applied to non-team player markers.",
   "aleeve_atlas.configuration.radar.tooltip": "Entity radar settings.",

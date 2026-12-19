@@ -67,5 +67,40 @@ class CircleClipTest {
     @Test
     void degenerateRadiusProducesNoBands() {
         Assertions.assertTrue(CircleClip.bands(0, 0, 10, 10, CENTER, CENTER, 0.0).isEmpty());
+        Assertions.assertTrue(CircleClip.clipRect(0.0, 0.0, 10.0, 10.0, CENTER, CENTER, 0.0).isEmpty());
+    }
+
+    @Test
+    void floatClipPreservesExactFractionalBoundsWhenInside() {
+        List<CircleClip.FloatBand> bands = CircleClip.clipRect(
+                42.375, 44.125, 57.625, 55.875, CENTER, CENTER, RADIUS);
+        Assertions.assertEquals(1, bands.size());
+        Assertions.assertEquals(new CircleClip.FloatBand(42.375, 44.125, 57.625, 55.875), bands.get(0));
+    }
+
+    @Test
+    void floatClipReturnsEmptyOutsideCircle() {
+        Assertions.assertTrue(CircleClip.clipRect(
+                200.5, 200.5, 210.5, 210.5, CENTER, CENTER, RADIUS).isEmpty());
+    }
+
+    @Test
+    void floatClipStaysWithinCircleAndSharesStackedBoundary() {
+        List<CircleClip.FloatBand> upper = CircleClip.clipRect(
+                0.25, 20.25, 99.75, 50.5, CENTER, CENTER, 40.0);
+        List<CircleClip.FloatBand> lower = CircleClip.clipRect(
+                0.25, 50.5, 99.75, 80.75, CENTER, CENTER, 40.0);
+        Assertions.assertFalse(upper.isEmpty());
+        Assertions.assertFalse(lower.isEmpty());
+        Assertions.assertEquals(50.5, upper.get(upper.size() - 1).bottom(), 1.0E-9);
+        Assertions.assertEquals(50.5, lower.get(0).top(), 1.0E-9);
+        for (CircleClip.FloatBand band : upper) {
+            Assertions.assertTrue(band.left() >= 0.25 && band.right() <= 99.75);
+            Assertions.assertTrue(band.left() < band.right());
+            double midY = (band.top() + band.bottom()) * 0.5 - CENTER;
+            double maxHalfWidth = Math.sqrt(Math.max(0.0, 40.0 * 40.0 - midY * midY)) + 1.0;
+            Assertions.assertTrue(Math.abs(band.left() - CENTER) <= maxHalfWidth);
+            Assertions.assertTrue(Math.abs(band.right() - CENTER) <= maxHalfWidth);
+        }
     }
 }

@@ -66,4 +66,56 @@ public final class CircleClip {
         }
         return result;
     }
+
+    /// 亚像素精度的圆形裁剪水平行段。
+    public record FloatBand(double left, double top, double right, double bottom) {
+    }
+
+    /// 计算亚像素矩形与圆的交集填充段，避免相邻区块取整产生接缝。
+    public static List<FloatBand> clipRect(double left, double top, double right, double bottom,
+            double centerX, double centerZ, double radius) {
+        if (radius <= 0.0 || right <= left || bottom <= top) {
+            return List.of();
+        }
+        double yMin = Math.max(top, centerZ - radius);
+        double yMax = Math.min(bottom, centerZ + radius);
+        if (yMax <= yMin || right <= centerX - radius || left >= centerX + radius) {
+            return List.of();
+        }
+        double maxDx = Math.max(Math.abs(left - centerX), Math.abs(right - centerX));
+        double maxDz = Math.max(Math.abs(top - centerZ), Math.abs(bottom - centerZ));
+        if (maxDx * maxDx + maxDz * maxDz <= radius * radius) {
+            return List.of(new FloatBand(left, top, right, bottom));
+        }
+        List<FloatBand> result = new ArrayList<>();
+        double y = yMin;
+        while (y < yMax) {
+            double nextY = Math.min(yMax, Math.floor(y) + 1.0);
+            if (nextY <= y) {
+                nextY = Math.min(yMax, y + 1.0);
+            }
+            double dy = (y + nextY) * 0.5 - centerZ;
+            double spanSq = radius * radius - dy * dy;
+            if (spanSq > 0.0) {
+                double span = Math.sqrt(spanSq);
+                double bandLeft = Math.max(left, centerX - span);
+                double bandRight = Math.min(right, centerX + span);
+                if (bandRight > bandLeft) {
+                    int lastIndex = result.size() - 1;
+                    if (lastIndex >= 0) {
+                        FloatBand previous = result.get(lastIndex);
+                        if (previous.bottom() == y && previous.left() == bandLeft
+                                && previous.right() == bandRight) {
+                            result.set(lastIndex, new FloatBand(bandLeft, previous.top(), bandRight, nextY));
+                            y = nextY;
+                            continue;
+                        }
+                    }
+                    result.add(new FloatBand(bandLeft, y, bandRight, nextY));
+                }
+            }
+            y = nextY;
+        }
+        return result;
+    }
 }
