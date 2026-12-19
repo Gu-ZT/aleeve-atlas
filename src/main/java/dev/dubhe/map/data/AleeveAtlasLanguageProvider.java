@@ -10,7 +10,7 @@ import net.neoforged.neoforge.common.data.LanguageProvider;
 /// 生成 `assets/aleeve_atlas/lang/en_us.json`；`zh_cn.json` 为人工维护的源文件，两者键集必须一致。
 public class AleeveAtlasLanguageProvider extends LanguageProvider {
     public AleeveAtlasLanguageProvider(PackOutput output) {
-        super(output, AleeveAtlas.MOD_ID, "en_us");
+        super(output.withModId(AleeveAtlas.MOD_ID), "en_us");
     }
 
     @Override

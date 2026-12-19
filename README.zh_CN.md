@@ -4,7 +4,7 @@
 
 # 袖里舆图 Aleeve Atlas
 
-**适用于 Minecraft 26.4 的小地图与世界地图模组，支持路径点、生物雷达、小队同步与快捷标点。**
+**适用于 Minecraft 26.4.1 的小地图与世界地图模组，支持路径点、生物雷达、小队同步与快捷标点。**
 
 [English](README.md) | 简体中文
 
@@ -12,18 +12,18 @@
 
 ## 模组简介
 
-**袖里舆图（`aleeve_atlas`）** 是一款基于 NeoForge 26.4 的地图模组，兼具右上角小地图与全屏世界地图。除了基础的探图、标点和生物雷达外，它还主打**多人联机协同**——不仅能和队友实时共享探索过的地图与路径点，还能像射击游戏一样用鼠标中键快速“Ping”出临时标点，方便联机探险时给队友指路或报点。
+**袖里舆图（`aleeve_atlas`）** 是一款基于 NeoForge 26.4.1 的地图模组，兼具右上角小地图与全屏世界地图。除了基础的探图、标点和生物雷达外，它还主打**多人联机协同**——不仅能和队友实时共享探索过的地图与路径点，还能像射击游戏一样用鼠标中键快速“Ping”出临时标点，方便联机探险时给队友指路或报点。
 
 * **单人 / 仅客户端安装**：可正常记录本地地图、管理路径点，进任何服务器都能用。
 * **双端安装（客户端 + 服务端）**：额外解锁小队地图实时同步、路径点分享和多人快捷标点功能。
 
 ## 前置与安装
 
-**基础环境**：Minecraft `26.4` + NeoForge `26.4.x`
+**基础环境**：Minecraft `26.4.1` + NeoForge `26.4.x`
 
 本模组依赖 **AnvilLib 2.x**（`2.0.0` 及以上版本），该前置已内嵌，无需单独安装。
 
-执行 `./gradlew build` 构建项目（Windows 使用 `gradlew.bat build`）。Gradle 从[发布 Maven 仓库](https://server.cjsah.net:1002/maven/releases/)获取适用于 Minecraft 26.4 的 AnvilLib `2.0.1+snapshot.728`。
+执行 `./gradlew build` 构建项目（Windows 使用 `gradlew.bat build`）。Gradle 从[发布 Maven 仓库](https://server.cjsah.net:1002/maven/releases/)获取适用于 Minecraft 26.4 的 AnvilLib `2.0.1+snapshot.747`。
 
 ## 主要功能
 

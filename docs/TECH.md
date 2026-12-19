@@ -2,7 +2,7 @@
 
 本文档面向参与 **袖里舆图（`aleeve_atlas`）** 开发的贡献者，以及需要接入本模组 API（如标点联动、领地覆盖层）的外部模组开发者。
 
-* **适用版本**：Minecraft `26.4`（NeoForge `26.4.x`）
+* **适用版本**：Minecraft `26.4.1`（NeoForge `26.4.x`）
 * **需求规格说明**：[袖里舆图（aleeve_atlas）需求规格说明书.md](<袖里舆图 (Aleeve Atlas) 需求规格说明书.md>)
 
 ---
