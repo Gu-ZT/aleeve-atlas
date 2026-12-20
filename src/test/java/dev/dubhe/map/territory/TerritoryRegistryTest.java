@@ -129,6 +129,22 @@ class TerritoryRegistryTest {
         Assertions.assertTrue(chunks.contains(after));
     }
 
+    @Test
+    void patchChunksPreservesBehaviorFlags() {
+        TerritoryRegistry registry = new TerritoryRegistry();
+        TerritoryGroup custom = new BehaviorTerritory("overlay", OVERWORLD, Set.of(new ChunkPos(0, 0)),
+                false, false, false, false);
+        registry.upsertTerritory(custom);
+
+        registry.patchChunks(OVERWORLD, "overlay", Set.of(new ChunkPos(1, 0)), Set.of());
+
+        TerritoryGroup patched = find(registry, "overlay");
+        Assertions.assertFalse(patched.showMapLabel());
+        Assertions.assertFalse(patched.notifyBoundaryCrossing());
+        Assertions.assertFalse(patched.showInLocationBar());
+        Assertions.assertFalse(patched.showDisplayNameInTooltip());
+    }
+
     private static TerritoryGroup find(TerritoryRegistry registry, String id) {
         for (TerritoryGroup group : registry.registeredTerritories()) {
             if (group.territoryId().equals(id)) {
@@ -146,5 +162,34 @@ class TerritoryRegistryTest {
         return new SimpleTerritory(delegate.territoryId(), delegate.dimension(),
                 delegate.chunks(), delegate.displayName(), delegate.themeColorRgb(),
                 delegate.fillOpacity(), delegate.borderStyle(), delegate.tooltip(), order);
+    }
+
+    private record BehaviorTerritory(String territoryId, ResourceKey<Level> dimension, Set<ChunkPos> chunks,
+            boolean showMapLabel, boolean notifyBoundaryCrossing, boolean showInLocationBar,
+            boolean showDisplayNameInTooltip) implements TerritoryGroup {
+        @Override
+        public Component displayName() {
+            return Component.literal(this.territoryId);
+        }
+
+        @Override
+        public int themeColorRgb() {
+            return 0x55CC66;
+        }
+
+        @Override
+        public float fillOpacity() {
+            return 0.3f;
+        }
+
+        @Override
+        public dev.dubhe.map.api.territory.BorderStyle borderStyle() {
+            return dev.dubhe.map.api.territory.BorderStyle.DEFAULT;
+        }
+
+        @Override
+        public List<Component> tooltip() {
+            return List.of();
+        }
     }
 }
