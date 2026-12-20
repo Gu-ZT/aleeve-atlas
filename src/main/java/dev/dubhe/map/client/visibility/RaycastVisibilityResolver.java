@@ -8,6 +8,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 /// 多采样点射线检测可见性判定。
 ///
@@ -23,7 +24,7 @@ public final class RaycastVisibilityResolver implements VisibilityResolver {
         AABB box = target.getBoundingBox();
         Vec3[] samples = samples(box);
         for (int i = 0; i < samples.length && i < MAX_SAMPLES; i++) {
-            if (isLineClear(level, from, samples[i])) {
+            if (isLineClear(level, observer, from, samples[i])) {
                 return true;
             }
         }
@@ -47,9 +48,17 @@ public final class RaycastVisibilityResolver implements VisibilityResolver {
         };
     }
 
-    private static boolean isLineClear(Level level, Vec3 from, Vec3 to) {
-        BlockHitResult hit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, (Entity) null));
+    static ClipContext createClipContext(Entity observer, Vec3 from, Vec3 to) {
+        if (observer != null) {
+            return new ClipContext(from, to, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, observer);
+        }
+        return new ClipContext(from, to, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, CollisionContext.empty());
+    }
+
+    private static boolean isLineClear(Level level, Entity observer, Vec3 from, Vec3 to) {
+        BlockHitResult hit = level.clip(createClipContext(observer, from, to));
         return hit.getType() == HitResult.Type.MISS
                 || hit.getLocation().distanceToSqr(to) < 0.01;
     }
