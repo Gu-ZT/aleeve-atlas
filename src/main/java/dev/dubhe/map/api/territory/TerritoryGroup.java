@@ -41,4 +41,24 @@ public interface TerritoryGroup {
     default int zOrder() {
         return 0;
     }
+
+    /// 是否在世界地图与小地图渲染连通分量名称标签。
+    default boolean showMapLabel() {
+        return true;
+    }
+
+    /// 玩家进出区块时是否触发 HUD 提示。
+    default boolean notifyBoundaryCrossing() {
+        return true;
+    }
+
+    /// 是否显示在世界地图底部坐标栏的领地项中。
+    default boolean showInLocationBar() {
+        return true;
+    }
+
+    /// 世界地图悬停卡片是否在 {@link #tooltip()} 前自动插入青色 {@link #displayName()}。
+    default boolean showDisplayNameInTooltip() {
+        return true;
+    }
 }
