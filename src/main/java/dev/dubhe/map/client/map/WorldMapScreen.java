@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import org.lwjgl.sdl.SDLMouse;
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.AtlasSession;
+import dev.dubhe.map.api.map.WorldMapContextMenuEvent;
 import dev.dubhe.map.api.ping.MapPingInput;
 import dev.dubhe.map.api.ping.MinimapPingAPI;
 import dev.dubhe.map.cartography.Cartography;
@@ -57,6 +58,7 @@ import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -619,8 +621,13 @@ public final class WorldMapScreen extends Screen {
         }
         List<Component> lines = new ArrayList<>();
         for (TerritoryGroup group : hoveredGroups) {
-            lines.add(group.displayName().copy().withStyle(ChatFormatting.AQUA));
+            if (group.showDisplayNameInTooltip() && !group.displayName().getString().isEmpty()) {
+                lines.add(group.displayName().copy().withStyle(ChatFormatting.AQUA));
+            }
             lines.addAll(group.tooltip());
+        }
+        if (lines.isEmpty()) {
+            return;
         }
         this.drawTooltipLines(graphics, minecraft, lines, screenMouseX, screenMouseY);
     }
@@ -663,11 +670,17 @@ public final class WorldMapScreen extends Screen {
             return;
         }
         for (TerritoryGroup group : groups) {
+            if (!group.showMapLabel()) {
+                continue;
+            }
+            int textWidth = minecraft.font.width(group.displayName());
+            if (textWidth <= 0) {
+                continue;
+            }
             TerritoryRegistry.CachedTerritory cached = registry.cached(group.territoryId());
             if (cached == null) {
                 continue;
             }
-            int textWidth = minecraft.font.width(group.displayName());
             for (TerritoryRegistry.TerritoryComponent component : cached.components()) {
                 if (component.anchor() == null) {
                     continue;
@@ -1008,10 +1021,17 @@ public final class WorldMapScreen extends Screen {
                 block, pos.getX(), pos.getY(), pos.getZ(), Component.translatable(biomeKey));
         List<TerritoryGroup> territories = AtlasTerritory.clientRegistry()
                 .hitAt(minecraft.level.dimension(), ChunkPos.containing(pos));
-        if (!territories.isEmpty()) {
+        TerritoryGroup locationTerritory = null;
+        for (TerritoryGroup territory : territories) {
+            if (territory.showInLocationBar() && !territory.displayName().getString().isEmpty()) {
+                locationTerritory = territory;
+                break;
+            }
+        }
+        if (locationTerritory != null) {
             location = Component.empty().append(location).append("  ")
                     .append(Component.translatable("aleeve_atlas.screen.world_map.territory",
-                            territories.get(0).displayName()));
+                            locationTerritory.displayName()));
         }
         graphics.text(minecraft.font, location, 6, height - 28, 0xFFDDDDDD);
     }
@@ -1176,9 +1196,25 @@ public final class WorldMapScreen extends Screen {
                     "aleeve_atlas.screen.world_map.delete_waypoint"),
                     () -> this.deleteWaypoint(waypoint)));
         }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level != null) {
+            ResourceKey<Level> dimension = minecraft.level.dimension();
+            ChunkPos clickedChunk = ChunkPos.containing(target);
+            List<TerritoryGroup> hitTerritories = AtlasTerritory.clientRegistry().hitAt(dimension, clickedChunk);
+            WorldMapContextMenuEvent menuEvent = new WorldMapContextMenuEvent(
+                    dimension, target, clickedChunk, hitTerritories);
+            NeoForge.EVENT_BUS.post(menuEvent);
+            for (WorldMapContextMenuEvent.Action extra : menuEvent.actions()) {
+                actions.add(new ContextAction(extra.label(), extra.callback()));
+            }
+        }
         int menuHeight = actions.size() * CONTEXT_MENU_ROW_HEIGHT + 4;
         int left = Math.max(4, this.structures.width() + 4);
-        int menuWidth = Math.min(CONTEXT_MENU_WIDTH, this.width - left - 4);
+        int desiredWidth = CONTEXT_MENU_WIDTH;
+        for (ContextAction action : actions) {
+            desiredWidth = Math.max(desiredWidth, this.font.width(action.label()) + 16);
+        }
+        int menuWidth = Math.min(desiredWidth, this.width - left - 4);
         int menuX = (int) Math.max(left, Math.min(width - menuWidth - 4,
                 this.mapAnimationX(screenX)));
         int menuY = (int) Math.max(4, Math.min(height - menuHeight - 4,

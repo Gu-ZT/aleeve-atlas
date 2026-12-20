@@ -1,6 +1,7 @@
 package dev.dubhe.map.client.map;
 
 import dev.dubhe.map.AleeveAtlas;
+import dev.dubhe.map.api.map.MinimapInfoLinesEvent;
 import dev.dubhe.map.client.profiling.AtlasProfiling;
 import dev.dubhe.map.client.radar.RadarRenderer;
 import dev.dubhe.map.client.territory.TerritoryRenderer;
@@ -22,7 +23,10 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderHudEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import org.joml.Matrix3x2f;
+
+import java.util.List;
 
 /// 小地图 HUD 渲染。
 ///
@@ -226,15 +230,29 @@ public final class MinimapRenderer {
         return lines;
     }
 
+    private static List<Component> collectExtraInfoLines(Minecraft minecraft, int size) {
+        if (minecraft.level == null || minecraft.player == null) {
+            return List.of();
+        }
+        MinimapInfoLinesEvent event = new MinimapInfoLinesEvent(
+                minecraft.level.dimension(),
+                minecraft.player.blockPosition(),
+                minecraft.player.chunkPosition(),
+                Math.max(size, 64));
+        NeoForge.EVENT_BUS.post(event);
+        return event.lines();
+    }
+
     private static void drawInfo(GuiGraphicsExtractor graphics, AtlasClientConfig config, Minecraft minecraft,
             int size, int x, int y) {
         LocalPlayer player = minecraft.player;
         if (player == null) {
             return;
         }
+        List<Component> extraLines = collectExtraInfoLines(minecraft, size);
         // 小地图贴屏幕底部时把信息绘制在其上方，否则文字会超出屏幕下边界。
         boolean above = isBottomPosition(config.minimap.position, y, size, minecraft);
-        int lineCount = countInfoLines(config, minecraft);
+        int lineCount = countInfoLines(config, minecraft) + extraLines.size();
         int line = above
                 ? y - 4 - lineCount * 10
                 : y + size + 4;
@@ -272,6 +290,11 @@ public final class MinimapRenderer {
                     Component.translatable("aleeve_atlas.hud.time",
                             "%02d".formatted(hours), "%02d".formatted(minutes)),
                     textX, line, TEXT_COLOR);
+            line += 10;
+        }
+        for (Component extra : extraLines) {
+            graphics.centeredText(minecraft.font, extra, textX, line, TEXT_COLOR);
+            line += 10;
         }
     }
 }

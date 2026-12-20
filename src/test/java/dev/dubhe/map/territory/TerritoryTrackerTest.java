@@ -85,9 +85,59 @@ class TerritoryTrackerTest {
         Assertions.assertNull(TerritoryTracker.resolveAt(registry, OVERWORLD, 0, 0));
     }
 
+    @Test
+    void nonNotifyingOverlayDoesNotReportOrShadowTerritory() {
+        TerritoryRegistry registry = new TerritoryRegistry();
+        Set<ChunkPos> shared = Set.of(new ChunkPos(0, 0));
+        registry.upsertTerritory(new SilentTerritory("overlay", OVERWORLD, shared, 10));
+        TerritoryTracker tracker = new TerritoryTracker();
+        Assertions.assertNull(TerritoryTracker.resolveAt(registry, OVERWORLD, 0, 0));
+        Assertions.assertNull(tracker.update(registry, OVERWORLD, 0, 0));
+
+        registry.upsertTerritory(withZOrder("claim", shared, 1));
+        TerritoryGroup resolved = TerritoryTracker.resolveAt(registry, OVERWORLD, 0, 0);
+        Assertions.assertEquals("claim", resolved.territoryId());
+        TerritoryTracker.Change enter = tracker.update(registry, OVERWORLD, 0, 0);
+        Assertions.assertTrue(enter != null && enter.entered());
+        Assertions.assertEquals("claim", enter.territory().territoryId());
+    }
+
     private static TerritoryGroup withZOrder(String id, Set<ChunkPos> chunks, int order) {
         return new SimpleTerritory(id, OVERWORLD, chunks, Component.literal(id), 0x33AAFF,
                 0.25F, BorderStyle.ofTheme(0x33AAFF),
                 List.of(), order);
+    }
+
+    private record SilentTerritory(String territoryId, ResourceKey<Level> dimension, Set<ChunkPos> chunks,
+            int zOrder) implements TerritoryGroup {
+        @Override
+        public Component displayName() {
+            return Component.literal(this.territoryId);
+        }
+
+        @Override
+        public int themeColorRgb() {
+            return 0x55CC66;
+        }
+
+        @Override
+        public float fillOpacity() {
+            return 0.3f;
+        }
+
+        @Override
+        public BorderStyle borderStyle() {
+            return BorderStyle.DEFAULT;
+        }
+
+        @Override
+        public List<Component> tooltip() {
+            return List.of();
+        }
+
+        @Override
+        public boolean notifyBoundaryCrossing() {
+            return false;
+        }
     }
 }

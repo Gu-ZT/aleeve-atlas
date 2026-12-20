@@ -22,8 +22,13 @@ public final class TerritoryTracker {
     public static TerritoryGroup resolveAt(TerritoryRegistry registry,
             ResourceKey<Level> dimension, int chunkX, int chunkZ) {
         List<TerritoryGroup> hits = registry.hitAt(dimension, new ChunkPos(chunkX, chunkZ));
-        // hitAt 已按 zOrder 降序排列，取首个即为最高优先级。
-        return hits.isEmpty() ? null : hits.get(0);
+        // hitAt 已按 zOrder 降序排列，跳过不参与进出提示的覆层，取首个可播报项。
+        for (TerritoryGroup hit : hits) {
+            if (hit.notifyBoundaryCrossing()) {
+                return hit;
+            }
+        }
+        return null;
     }
 
     /// 根据新位置更新状态；返回需要播报的变更，无变更时返回 {@code null}。

@@ -231,5 +231,25 @@ public final class TerritoryRegistry implements TerritoryOverlayApi {
         public int zOrder() {
             return this.delegate.zOrder();
         }
+
+        @Override
+        public boolean showMapLabel() {
+            return this.delegate.showMapLabel();
+        }
+
+        @Override
+        public boolean notifyBoundaryCrossing() {
+            return this.delegate.notifyBoundaryCrossing();
+        }
+
+        @Override
+        public boolean showInLocationBar() {
+            return this.delegate.showInLocationBar();
+        }
+
+        @Override
+        public boolean showDisplayNameInTooltip() {
+            return this.delegate.showDisplayNameInTooltip();
+        }
     }
 }
