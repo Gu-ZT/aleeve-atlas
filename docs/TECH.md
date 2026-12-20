@@ -81,6 +81,20 @@ AtlasTerritory.client().upsertTerritory(
 
 ```
 
+对于非领地类的功能覆层（如区块加载范围），可在自定义 `TerritoryGroup` 实现中覆写以下默认返回 `true` 的方法以关闭领地语义：
+
+* `showMapLabel()`：控制是否在世界地图与小地图绘制连通分量名称标签。
+* `notifyBoundaryCrossing()`：控制玩家进出区块时是否触发 HUD 提示（返回 `false` 的覆层不会遮蔽下方真实领地的播报）。
+* `showInLocationBar()`：控制是否显示在世界地图底部坐标栏的领地项中。
+* `showDisplayNameInTooltip()`：控制世界地图悬停卡片是否在 `tooltip()` 前自动插入青色 `displayName()`。
+
+### 3. 世界地图右键菜单与小地图信息栏扩展事件
+
+外部模组可在 `NeoForge.EVENT_BUS` 上监听以下客户端事件，无需 Mixin 注入地图界面：
+
+* `dev.dubhe.map.api.map.WorldMapContextMenuEvent`：世界地图右键菜单打开、内置操作添加完成后触发；提供 `dimension()`、`blockPos()`、`chunkPos()`、`hitTerritories()` 与 `addAction(Component, Runnable)`。
+* `dev.dubhe.map.api.map.MinimapInfoLinesEvent`：小地图渲染信息栏时触发；提供 `dimension()`、`blockPos()`、`chunkPos()`、`maxWidth()` 与 `addLine(Component)` / `addLines(List<Component>)`。
+
 ---
 
 ## 三、 核心模块与架构概览

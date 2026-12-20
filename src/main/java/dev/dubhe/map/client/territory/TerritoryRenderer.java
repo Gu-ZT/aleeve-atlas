@@ -298,6 +298,13 @@ public final class TerritoryRenderer {
         }
         TerritoryRegistry registry = AtlasTerritory.clientRegistry();
         for (TerritoryGroup group : registry.orderedForDimension(minecraft.level.dimension())) {
+            if (!group.showMapLabel()) {
+                continue;
+            }
+            int textWidth = minecraft.font.width(group.displayName());
+            if (textWidth <= 0) {
+                continue;
+            }
             TerritoryRegistry.CachedTerritory cached = registry.cached(group.territoryId());
             if (cached == null) {
                 continue;
@@ -311,7 +318,6 @@ public final class TerritoryRenderer {
                 double[] rotated = layout.rotatedScreenPoint(worldX, worldZ, rotationDegrees);
                 double screenX = rotated[0];
                 double screenZ = rotated[1];
-                int textWidth = minecraft.font.width(group.displayName());
                 double halfWidth = textWidth / 2.0;
                 double halfHeight = minecraft.font.lineHeight / 2.0;
                 double centerX = layout.x() + layout.size() / 2.0;
