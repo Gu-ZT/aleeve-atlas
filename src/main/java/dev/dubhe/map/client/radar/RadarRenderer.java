@@ -30,6 +30,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /// 实体雷达的小地图与世界地图标记渲染。
 ///
@@ -132,20 +134,14 @@ public final class RadarRenderer {
         int maxDistance = AtlasSession.maxRadarDistance();
         double maxDistanceSq = (double) maxDistance * maxDistance;
 
-        List<Entity> targets = new ArrayList<>();
-        Set<UUID> loadedPlayerIds = new HashSet<>();
-        for (Entity entity : level.entitiesForRendering()) {
-            targets.add(entity);
-            loadedPlayerIds.add(entity.getUUID());
-        }
-        for (var remote : ClientPlayerPositions.remotePlayers()) {
-            if (loadedPlayerIds.add(remote.getUUID())) {
-                targets.add(remote);
-            }
-        }
+        List<RadarTarget<Entity>> targets = collectTargets(
+                level.entitiesForRendering(),
+                ClientPlayerPositions.remotePlayers(),
+                Entity::getUUID);
 
         float partialTick = minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false);
-        for (Entity entity : targets) {
+        for (RadarTarget<Entity> target : targets) {
+            Entity entity = target.entity();
             boolean sharedPlayer = entity instanceof Player
                     && (RadarStyle.isTeammate(entity) || ClientPlayerPositions.sharedVisible(entity.getUUID()));
             if (entity == player || entity.isRemoved()
@@ -165,8 +161,10 @@ public final class RadarRenderer {
                 }
             }
             // 已加载实体与小地图中心使用同一帧插值；同步代理不参与世界 tick，不能使用其旧坐标插值。
-            Vec3 position = level.getEntity(entity.getId()) == entity
-                    ? entity.getPosition(partialTick) : entity.position();
+            Vec3 position = selectPosition(
+                    target.loaded(),
+                    () -> entity.getPosition(partialTick),
+                    entity::position);
             double screenX = projection.screenX(position);
             double screenY = projection.screenY(position);
             boolean drawHead = opacity >= 1.0F && category == RadarCategory.PLAYER
@@ -204,6 +202,31 @@ public final class RadarRenderer {
                         config.radar.nameScale);
             }
         }
+    }
+
+    record RadarTarget<T>(T entity, boolean loaded) {
+    }
+
+    static <T> List<RadarTarget<T>> collectTargets(
+            Iterable<? extends T> loadedEntities,
+            Iterable<? extends T> remotePlayers,
+            Function<T, UUID> uuidExtractor) {
+        List<RadarTarget<T>> targets = new ArrayList<>();
+        Set<UUID> loadedIds = new HashSet<>();
+        for (T entity : loadedEntities) {
+            targets.add(new RadarTarget<>(entity, true));
+            loadedIds.add(uuidExtractor.apply(entity));
+        }
+        for (T remote : remotePlayers) {
+            if (loadedIds.add(uuidExtractor.apply(remote))) {
+                targets.add(new RadarTarget<>(remote, false));
+            }
+        }
+        return targets;
+    }
+
+    static Vec3 selectPosition(boolean loaded, Supplier<Vec3> interpolated, Supplier<Vec3> current) {
+        return loaded ? interpolated.get() : current.get();
     }
 
     private static boolean playerListHeld(Minecraft minecraft) {

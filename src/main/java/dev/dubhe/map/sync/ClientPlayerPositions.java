@@ -35,8 +35,20 @@ public final class ClientPlayerPositions {
     private static final TeamSightingsCache SIGHTINGS = new TeamSightingsCache();
     private static String currentDimension;
     private static int ticks;
+    private static int nextProxyEntityId;
 
     private ClientPlayerPositions() {
+    }
+
+    /// 为远端占位玩家分配非零负实体 ID，避免 MC 26.4+ 中 getId()/equals()/hashCode() 抛异常，
+    /// 并与服务端分配的正实体 ID 空间隔离。
+    static int nextProxyEntityId(int current) {
+        return current == Integer.MIN_VALUE ? -1 : current - 1;
+    }
+
+    private static int allocateProxyEntityId() {
+        nextProxyEntityId = nextProxyEntityId(nextProxyEntityId);
+        return nextProxyEntityId;
     }
 
     /// 接收服务端转发的位置；维度不匹配或收到移除时删除缓存。
@@ -47,9 +59,12 @@ public final class ClientPlayerPositions {
             REMOTE_PLAYERS.remove(payload.playerId());
             return;
         }
-        RemotePlayer remote = REMOTE_PLAYERS.computeIfAbsent(payload.playerId(),
-                id -> new RemotePlayer((ClientLevel) minecraft.level,
-                        new GameProfile(id, payload.playerName())));
+        RemotePlayer remote = REMOTE_PLAYERS.computeIfAbsent(payload.playerId(), id -> {
+            RemotePlayer created = new RemotePlayer((ClientLevel) minecraft.level,
+                    new GameProfile(id, payload.playerName()));
+            created.setId(allocateProxyEntityId());
+            return created;
+        });
         remote.setPos(payload.x(), payload.y(), payload.z());
     }
 
@@ -144,5 +159,6 @@ public final class ClientPlayerPositions {
         SIGHTINGS.clear();
         currentDimension = null;
         ticks = 0;
+        nextProxyEntityId = 0;
     }
 }
