@@ -8,6 +8,7 @@ import dev.dubhe.map.config.MapColorScheme;
 import dev.dubhe.map.cartography.ImportedMapStore;
 import dev.dubhe.map.cartography.MapSnapshot;
 import dev.dubhe.map.client.cartography.ClientCartography;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.MapColor;
 import java.util.List;
 import dev.dubhe.map.map.ChunkColorizer;
@@ -29,6 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /// 全屏世界地图的画布纹理。
 ///
@@ -73,11 +75,11 @@ public final class MapCanvas {
     });
     private OverviewView requestedOverview;
     private OverviewView pendingOverview;
-    private CompletableFuture<List<ChunkMapData>> overviewRead;
-    private long pendingRevision;
+    private CompletableFuture<OverviewBuild> overviewRead;
     private long drawnOverviewRevision = -1;
     private OverviewView drawnOverview;
     private MapDimensionCache displayedCache;
+    private long syncedCacheRevision = -1L;
     private boolean caveView;
     private boolean depthShading;
 
@@ -86,13 +88,56 @@ public final class MapCanvas {
         this.caveView = caveView;
         this.depthShading = depthShading;
         this.positioned = false;
+        this.syncedCacheRevision = -1L;
         this.drawnOverview = null;
-        this.pendingOverview = null;
-        this.overviewRead = null;
+        this.drawnOverviewRevision = -1L;
+        this.discardOverviewRead();
     }
 
     private record OverviewView(MapDimensionCache cache, int x, int z, int stride,
-            MapColorScheme scheme, ImportedMapStore store, long importedRevision, boolean grid) { }
+            MapColorScheme scheme, ImportedMapStore store, long importedRevision,
+            boolean grid, boolean caveView, boolean depthShading) { }
+
+    private static final class OverviewBuild {
+        final OverviewView view;
+        final long revision;
+        final List<MapSnapshot> importedMaps;
+        final Map<Long, Long> drawnVersions;
+        final NativeImage image;
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        OverviewBuild(OverviewView view, long revision, List<MapSnapshot> importedMaps,
+                Map<Long, Long> drawnVersions, NativeImage image) {
+            this.view = view;
+            this.revision = revision;
+            this.importedMaps = importedMaps;
+            this.drawnVersions = drawnVersions;
+            this.image = image;
+        }
+
+        void close() {
+            if (this.closed.compareAndSet(false, true)) {
+                this.image.close();
+            }
+        }
+    }
+
+    private void discardOverviewRead() {
+        CompletableFuture<OverviewBuild> inFlight = this.overviewRead;
+        this.overviewRead = null;
+        this.pendingOverview = null;
+        if (inFlight != null) {
+            inFlight.whenComplete((build, error) -> {
+                if (build != null) {
+                    build.close();
+                }
+            });
+        }
+    }
+
+    private boolean hasContent() {
+        return this.positioned || this.drawnOverview != null;
+    }
 
     public int blocksPerPixel() { return this.blocksPerPixel; }
 
@@ -105,95 +150,322 @@ public final class MapCanvas {
         return stride;
     }
 
+    static boolean coversViewport(int originChunkX, int originChunkZ, int blocksPerPixel,
+            double centerX, double centerZ, int viewWidth, int viewHeight, float zoom) {
+        if (blocksPerPixel <= 0 || zoom <= 0.0F || viewWidth <= 0 || viewHeight <= 0) {
+            return false;
+        }
+        double halfWidth = viewWidth / (2.0 * zoom);
+        double halfHeight = viewHeight / (2.0 * zoom);
+        double canvasLeft = originChunkX * (double) ChunkMapData.SIZE;
+        double canvasTop = originChunkZ * (double) ChunkMapData.SIZE;
+        double worldSize = PIXELS * (double) blocksPerPixel;
+        return centerX - halfWidth >= canvasLeft
+                && centerX + halfWidth <= canvasLeft + worldSize
+                && centerZ - halfHeight >= canvasTop
+                && centerZ + halfHeight <= canvasTop + worldSize;
+    }
+
+    static boolean shouldApplyOverview(int currentStride, int builtStride, int requestedStride,
+            boolean hasCompatibleContent) {
+        if (builtStride == requestedStride) {
+            return true;
+        }
+        if (!hasCompatibleContent) {
+            return true;
+        }
+        if (currentStride < requestedStride) {
+            return builtStride > currentStride && builtStride <= requestedStride;
+        }
+        if (currentStride > requestedStride) {
+            return builtStride < currentStride && builtStride >= requestedStride;
+        }
+        return false;
+    }
+
+    private void requestOverview(MapDimensionCache cache, int centerChunkX, int centerChunkZ,
+            int stride, MapColorScheme scheme, boolean grid) {
+        int x = Math.floorDiv(centerChunkX - CHUNKS_PER_SIDE * stride / 2, stride) * stride;
+        int z = Math.floorDiv(centerChunkZ - CHUNKS_PER_SIDE * stride / 2, stride) * stride;
+        ImportedMapStore store = this.caveView ? null : ClientCartography.currentStore();
+        this.requestedOverview = new OverviewView(cache, x, z, stride, scheme, store,
+                store == null ? -1L : store.revision(), grid, this.caveView, this.depthShading);
+    }
+
+    /// 缩放期间优先复用已覆盖视口的画布，避免每帧在渲染线程上执行全量重绘与像素搬移。
+    public void updateViewport(double centerX, double centerZ, MapDimensionCache cache,
+            MapColorScheme scheme, int width, int height, float zoom,
+            float targetZoom, double targetCenterX, double targetCenterZ, boolean animating) {
+        this.pollOverview();
+        int centerChunkX = (int) Math.floor(centerX / ChunkMapData.SIZE);
+        int centerChunkZ = (int) Math.floor(centerZ / ChunkMapData.SIZE);
+        if (cache == null) {
+            this.setCenter(centerChunkX, centerChunkZ, null, scheme, width, height, zoom);
+            return;
+        }
+        ImportedMapStore nextStore = this.caveView ? null : ClientCartography.currentStore();
+        long nextImportedRevision = nextStore == null ? -1L : nextStore.revision();
+        boolean sameContext = this.displayedCache == cache && this.colorScheme == scheme
+                && this.importedStore == nextStore && this.importedRevision == nextImportedRevision;
+        boolean viewportCovered = this.hasContent() && coversViewport(this.originChunkX, this.originChunkZ,
+                this.blocksPerPixel, centerX, centerZ, width, height, zoom);
+        boolean covered = sameContext && viewportCovered;
+        int currentStride = resolutionFor(width, height, zoom);
+        boolean currentGrid = zoom >= 0.8F;
+        if (animating) {
+            int widestStride = resolutionFor(width, height, Math.min(zoom, targetZoom));
+            if (widestStride > this.blocksPerPixel) {
+                int targetChunkX = (int) Math.floor(targetCenterX / ChunkMapData.SIZE);
+                int targetChunkZ = (int) Math.floor(targetCenterZ / ChunkMapData.SIZE);
+                this.requestOverview(cache, targetChunkX, targetChunkZ, widestStride, scheme, targetZoom >= 0.8F);
+                this.pollOverview();
+                return;
+            }
+            if (currentStride < this.blocksPerPixel) {
+                this.requestOverview(cache, centerChunkX, centerChunkZ, currentStride, scheme, currentGrid);
+                this.pollOverview();
+                return;
+            }
+            if (covered) {
+                if (this.requestedOverview != null
+                        && (this.requestedOverview.stride != this.blocksPerPixel
+                                || this.requestedOverview.cache != cache
+                                || this.requestedOverview.scheme != scheme
+                                || this.requestedOverview.store != nextStore
+                                || this.requestedOverview.importedRevision != nextImportedRevision
+                                || this.requestedOverview.caveView != this.caveView
+                                || this.requestedOverview.depthShading != this.depthShading)) {
+                    this.requestedOverview = null;
+                    this.discardOverviewRead();
+                }
+                if (this.blocksPerPixel == 1 && this.positioned) {
+                    this.refreshChangedChunks(cache);
+                }
+                return;
+            }
+            if (currentStride > 1 || this.blocksPerPixel != 1 || !this.positioned) {
+                this.requestOverview(cache, centerChunkX, centerChunkZ, currentStride, scheme, currentGrid);
+                this.pollOverview();
+                return;
+            }
+            this.requestedOverview = null;
+            this.discardOverviewRead();
+            this.setCenter(centerChunkX, centerChunkZ, cache, scheme);
+            return;
+        }
+        if (currentStride > 1) {
+            this.requestOverview(cache, centerChunkX, centerChunkZ, currentStride, scheme, currentGrid);
+            this.pollOverview();
+            return;
+        }
+        boolean asyncFullRedraw = this.initialized && viewportCovered
+                && (this.blocksPerPixel != 1 || this.showUnexploredGrid != currentGrid);
+        if (asyncFullRedraw) {
+            this.requestOverview(cache, centerChunkX, centerChunkZ, 1, scheme, currentGrid);
+            this.pollOverview();
+            return;
+        }
+        this.setCenter(centerChunkX, centerChunkZ, cache, scheme, width, height, zoom);
+    }
+
     public void setCenter(int centerChunkX, int centerChunkZ, MapDimensionCache cache,
             MapColorScheme scheme, int width, int height, float zoom) {
         boolean grid = zoom >= 0.8F;
         if (grid != this.showUnexploredGrid) {
             this.showUnexploredGrid = grid;
             this.positioned = false;
+            this.syncedCacheRevision = -1L;
         }
         int stride = resolutionFor(width, height, zoom);
         if (stride == 1 || cache == null) {
             this.requestedOverview = null;
+            this.discardOverviewRead();
             if (this.blocksPerPixel != 1) {
                 this.blocksPerPixel = 1;
                 this.positioned = false;
+                this.syncedCacheRevision = -1L;
             }
             this.drawnOverview = null;
+            this.drawnOverviewRevision = -1L;
             this.setCenter(centerChunkX, centerChunkZ, cache, scheme);
             return;
         }
-        int x = Math.floorDiv(centerChunkX - CHUNKS_PER_SIDE * stride / 2, stride) * stride;
-        int z = Math.floorDiv(centerChunkZ - CHUNKS_PER_SIDE * stride / 2, stride) * stride;
-        ImportedMapStore store = this.caveView ? null : ClientCartography.currentStore();
-        this.requestedOverview = new OverviewView(cache, x, z, stride, scheme, store,
-                store == null ? -1 : store.revision(), grid);
+        this.requestOverview(cache, centerChunkX, centerChunkZ, stride, scheme, grid);
         this.pollOverview();
     }
 
-    /// 仅后台读取区域快照；纹理及其元数据始终一起在渲染线程替换。
+    /// 后台读取区域快照并合成像素缓冲；纹理及其元数据始终一起在渲染线程替换。
     public void pollOverview() {
         if (this.overviewRead != null && this.overviewRead.isDone()) {
+            CompletableFuture<OverviewBuild> future = this.overviewRead;
+            this.overviewRead = null;
+            this.pendingOverview = null;
             try {
-                List<ChunkMapData> chunks = this.overviewRead.join();
-                if (this.pendingOverview.equals(this.requestedOverview)) {
-                    this.drawOverview(this.pendingOverview, chunks);
-                    this.drawnOverview = this.pendingOverview;
-                    this.drawnOverviewRevision = this.pendingRevision;
+                OverviewBuild build = future.join();
+                try {
+                    if (this.shouldApplyOverview(build.view)) {
+                        this.applyOverview(build);
+                    }
+                } finally {
+                    build.close();
                 }
             } catch (CompletionException e) {
                 LOGGER.warn("Failed to read world map overview", e.getCause());
             }
-            this.overviewRead = null;
         }
         OverviewView view = this.requestedOverview;
-        if (view == null || this.overviewRead != null
-                || (view.equals(this.drawnOverview) && view.cache.revision() == this.drawnOverviewRevision)) return;
+        if (view == null || this.overviewRead != null) return;
+        if (view.stride > 1 && view.equals(this.drawnOverview)
+                && view.cache.revision() == this.drawnOverviewRevision) return;
+        if (view.stride == 1 && this.positioned && this.blocksPerPixel == 1
+                && this.displayedCache == view.cache && this.colorScheme == view.scheme
+                && this.showUnexploredGrid == view.grid && this.importedStore == view.store
+                && this.importedRevision == view.importedRevision
+                && Math.abs(view.x - this.originChunkX) < RECENTER_THRESHOLD_CHUNKS
+                && Math.abs(view.z - this.originChunkZ) < RECENTER_THRESHOLD_CHUNKS
+                && view.cache.revision() == this.syncedCacheRevision) return;
+        Level level = currentLevel();
+        if (view.scheme == MapColorScheme.BIOME_SHADE && level == null) return;
         this.pendingOverview = view;
-        this.pendingRevision = view.cache.revision();
+        long revision = view.cache.revision();
         var snapshot = view.cache.snapshotForSync();
+        int worldSpan = PIXELS * view.stride;
+        List<MapSnapshot> imported = view.store == null ? List.of() : view.store.intersecting(
+                view.x * 16, view.z * 16, view.x * 16 + worldSpan, view.z * 16 + worldSpan);
         this.overviewRead = CompletableFuture.supplyAsync(() -> {
             try {
-                return snapshot.readBounds(view.x, view.z,
+                List<ChunkMapData> chunks = snapshot.readBounds(view.x, view.z,
                         view.x + CHUNKS_PER_SIDE * view.stride, view.z + CHUNKS_PER_SIDE * view.stride);
+                Map<Long, Long> versions = view.stride == 1 ? new HashMap<>() : null;
+                NativeImage staged = renderOverviewImage(view.x, view.z, view.stride, view.scheme,
+                        view.grid, chunks, imported, level, versions);
+                return new OverviewBuild(view, revision, imported, versions, staged);
             } catch (java.io.IOException e) {
                 throw new CompletionException(e);
             }
         }, OVERVIEW_READER);
     }
 
-    private void drawOverview(OverviewView view, List<ChunkMapData> chunks) {
-        this.blocksPerPixel = view.stride;
-        this.originChunkX = view.x;
-        this.originChunkZ = view.z;
-        this.colorScheme = view.scheme;
-        this.positioned = false;
-        this.drawnVersions.clear();
-        this.importedMaps = view.store == null ? List.of() : view.store.intersecting(view.x * 16, view.z * 16,
-                view.x * 16 + this.worldSize(), view.z * 16 + this.worldSize());
-        for (int z = 0; z < PIXELS; z++) {
-            for (int x = 0; x < PIXELS; x++) {
-                int imported = this.importedColor(x * view.stride, z * view.stride);
-                boolean line = view.grid && (((x * view.stride) & 3) == 0 || ((z * view.stride) & 3) == 0);
-                this.setPixel(x, z, imported != 0 ? imported : line ? UNEXPLORED_GRID_COLOR : UNEXPLORED_BASE_COLOR);
-            }
+    private boolean shouldApplyOverview(OverviewView built) {
+        OverviewView requested = this.requestedOverview;
+        if (requested == null) {
+            return false;
         }
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        int step = Math.min(16, view.stride);
-        for (ChunkMapData data : chunks) {
-            int[] lighting = ChunkColorizer.lighting(data, view.scheme);
-            for (int z = 0; z < 16; z += step) {
-                for (int x = 0; x < 16; x += step) {
-                    int sampleX = x + step / 2, sampleZ = z + step / 2;
-                    int shadow = lighting == null ? 0 : lighting[sampleZ * 16 + sampleX];
-                    int color = ChunkColorizer.colorAt(data, sampleX, sampleZ, view.scheme,
-                            Minecraft.getInstance().level, cursor, shadow);
-                    if (color != 0) this.setPixel(((data.chunkX() - view.x) * 16 + x) / view.stride,
-                            ((data.chunkZ() - view.z) * 16 + z) / view.stride, color);
+        if (built.cache != requested.cache || built.scheme != requested.scheme
+                || built.caveView != this.caveView || built.depthShading != this.depthShading
+                || built.store != requested.store || built.importedRevision != requested.importedRevision) {
+            return false;
+        }
+        boolean hasCompatibleContent = this.hasContent() && this.displayedCache == built.cache
+                && this.colorScheme == built.scheme && this.importedStore == built.store
+                && this.importedRevision == built.importedRevision;
+        return shouldApplyOverview(this.blocksPerPixel, built.stride, requested.stride, hasCompatibleContent);
+    }
+
+    private void applyOverview(OverviewBuild build) {
+        this.image.copyFrom(build.image);
+        this.blocksPerPixel = build.view.stride;
+        this.originChunkX = build.view.x;
+        this.originChunkZ = build.view.z;
+        this.colorScheme = build.view.scheme;
+        this.displayedCache = build.view.cache;
+        this.importedStore = build.view.store;
+        this.importedRevision = build.view.importedRevision;
+        this.importedMaps = build.importedMaps;
+        this.showUnexploredGrid = build.view.grid;
+        if (build.view.stride == 1) {
+            this.drawnVersions.clear();
+            if (build.drawnVersions != null) {
+                this.drawnVersions.putAll(build.drawnVersions);
+            }
+            this.syncedCacheRevision = build.revision;
+            this.positioned = true;
+            this.drawnOverview = null;
+            this.drawnOverviewRevision = -1L;
+            if (this.requestedOverview != null && this.requestedOverview.stride == 1
+                    && this.requestedOverview.grid == build.view.grid
+                    && Math.abs(this.requestedOverview.x - build.view.x) < RECENTER_THRESHOLD_CHUNKS
+                    && Math.abs(this.requestedOverview.z - build.view.z) < RECENTER_THRESHOLD_CHUNKS) {
+                this.requestedOverview = null;
+            }
+            if (this.initialized) this.upload();
+            if (build.view.cache.revision() != build.revision) {
+                this.refreshChangedChunks(build.view.cache);
+            }
+        } else {
+            this.drawnVersions.clear();
+            this.syncedCacheRevision = -1L;
+            this.positioned = false;
+            this.drawnOverview = build.view;
+            this.drawnOverviewRevision = build.revision;
+            if (this.initialized) this.upload();
+        }
+    }
+
+    static NativeImage renderOverviewImage(int originChunkX, int originChunkZ, int stride,
+            MapColorScheme scheme, boolean grid, List<ChunkMapData> chunks,
+            List<MapSnapshot> importedMaps, Level level, Map<Long, Long> drawnVersions) {
+        NativeImage staged = new NativeImage(PIXELS, PIXELS, false);
+        try {
+            boolean hasImported = !importedMaps.isEmpty();
+            for (int z = 0; z < PIXELS; z++) {
+                boolean zLine = grid && (((z * stride) & 3) == 0);
+                for (int x = 0; x < PIXELS; x++) {
+                    int imported = hasImported ? importedColor(importedMaps, originChunkX, originChunkZ,
+                            x * stride, z * stride) : 0;
+                    boolean line = zLine || (grid && (((x * stride) & 3) == 0));
+                    setPixel(staged, x, z, imported != 0 ? imported : line ? UNEXPLORED_GRID_COLOR : UNEXPLORED_BASE_COLOR);
                 }
             }
+            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            if (stride == 1) {
+                for (ChunkMapData data : chunks) {
+                    int dx = data.chunkX() - originChunkX;
+                    int dz = data.chunkZ() - originChunkZ;
+                    if (dx < 0 || dx >= CHUNKS_PER_SIDE || dz < 0 || dz >= CHUNKS_PER_SIDE) {
+                        continue;
+                    }
+                    int baseX = dx * ChunkMapData.SIZE;
+                    int baseZ = dz * ChunkMapData.SIZE;
+                    int[] lighting = ChunkColorizer.lighting(data, scheme);
+                    for (int localZ = 0; localZ < ChunkMapData.SIZE; localZ++) {
+                        for (int localX = 0; localX < ChunkMapData.SIZE; localX++) {
+                            int shadow = lighting == null ? 0 : lighting[localZ * ChunkMapData.SIZE + localX];
+                            int color = ChunkColorizer.colorAt(data, localX, localZ, scheme, level, cursor, shadow);
+                            if (color == 0 && hasImported) {
+                                color = importedColor(importedMaps, originChunkX, originChunkZ,
+                                        baseX + localX, baseZ + localZ);
+                            }
+                            setPixel(staged, baseX + localX, baseZ + localZ, color);
+                        }
+                    }
+                    if (drawnVersions != null) {
+                        long key = ((long) data.chunkX() << 32) | (data.chunkZ() & 0xFFFFFFFFL);
+                        drawnVersions.put(key, data.version());
+                    }
+                }
+            } else {
+                int step = Math.min(16, stride);
+                for (ChunkMapData data : chunks) {
+                    int[] lighting = ChunkColorizer.lighting(data, scheme);
+                    for (int z = 0; z < 16; z += step) {
+                        for (int x = 0; x < 16; x += step) {
+                            int sampleX = x + step / 2, sampleZ = z + step / 2;
+                            int shadow = lighting == null ? 0 : lighting[sampleZ * 16 + sampleX];
+                            int color = ChunkColorizer.colorAt(data, sampleX, sampleZ, scheme, level, cursor, shadow);
+                            if (color != 0) {
+                                setPixel(staged, ((data.chunkX() - originChunkX) * 16 + x) / stride,
+                                        ((data.chunkZ() - originChunkZ) * 16 + z) / stride, color);
+                            }
+                        }
+                    }
+                }
+            }
+            return staged;
+        } catch (Throwable t) {
+            staged.close();
+            throw t;
         }
-        if (this.initialized) this.upload();
     }
 
     public MapCanvas(Identifier textureId) {
@@ -230,7 +502,10 @@ public final class MapCanvas {
     /// 资源重载会清空纹理管理器，若继续认为纹理有效，画布会渲染为空白。
     public void onResourceReload() {
         this.requestedOverview = null;
+        this.discardOverviewRead();
         this.drawnOverview = null;
+        this.drawnOverviewRevision = -1L;
+        this.syncedCacheRevision = -1L;
         this.initialized = false;
         this.positioned = false;
     }
@@ -252,7 +527,7 @@ public final class MapCanvas {
     }
 
     int pixelAt(int x, int z) {
-        return this.image.getPixel(x, z);
+        return readPixel(this.image, x, z);
     }
 
     int drawnVersionCount() {
@@ -265,9 +540,19 @@ public final class MapCanvas {
     /// 避免拖拽过程中每次都遍历全部区块。
     public void setCenter(int centerChunkX, int centerChunkZ, MapDimensionCache cache,
             MapColorScheme scheme) {
+        if (this.blocksPerPixel != 1) {
+            this.requestedOverview = null;
+            this.discardOverviewRead();
+            this.blocksPerPixel = 1;
+            this.drawnOverview = null;
+            this.drawnOverviewRevision = -1L;
+            this.positioned = false;
+            this.syncedCacheRevision = -1L;
+        }
         if (this.displayedCache != cache) {
             this.displayedCache = cache;
             this.positioned = false;
+            this.syncedCacheRevision = -1L;
         }
         int targetX = centerChunkX - CHUNKS_PER_SIDE / 2;
         int targetZ = centerChunkZ - CHUNKS_PER_SIDE / 2;
@@ -276,13 +561,12 @@ public final class MapCanvas {
             this.importedStore = nextStore;
             this.importedRevision = nextStore == null ? -1 : nextStore.revision();
             this.positioned = false;
+            this.syncedCacheRevision = -1L;
         }
-        if (nextStore != null) this.importedMaps = nextStore.intersecting(targetX * 16 - 32, targetZ * 16 - 32,
-                (targetX + CHUNKS_PER_SIDE) * 16 + 32, (targetZ + CHUNKS_PER_SIDE) * 16 + 32);
-        else this.importedMaps = List.of();
         if (scheme != this.colorScheme) {
             this.colorScheme = scheme;
             this.positioned = false;
+            this.syncedCacheRevision = -1L;
         }
         if (this.positioned && targetX == this.originChunkX && targetZ == this.originChunkZ) {
             this.refreshChangedChunks(cache);
@@ -316,9 +600,11 @@ public final class MapCanvas {
 
     /// 仅重绘缓存版本发生变化的槽位，探索时无需重建整张画布。
     private void refreshChangedChunks(MapDimensionCache cache) {
-        if (cache == null) {
+        if (cache == null || cache.revision() == this.syncedCacheRevision) {
             return;
         }
+        long revision = cache.revision();
+        Level level = currentLevel();
         boolean changed = false;
         for (int dx = 0; dx < CHUNKS_PER_SIDE; dx++) {
             for (int dz = 0; dz < CHUNKS_PER_SIDE; dz++) {
@@ -333,10 +619,11 @@ public final class MapCanvas {
                 if (data != null && drawn != null && drawn == data.version()) {
                     continue;
                 }
-                this.redrawChunk(dx, dz, cache);
+                this.redrawChunk(dx, dz, cache, level);
                 changed = true;
             }
         }
+        this.syncedCacheRevision = revision;
         if (changed && this.initialized) {
             this.upload();
         }
@@ -351,10 +638,22 @@ public final class MapCanvas {
         movePixels(this.image, originShiftPixelsX, originShiftPixelsZ);
         this.originChunkX = targetX;
         this.originChunkZ = targetZ;
+        this.updateImportedMapsForOrigin(targetX, targetZ);
         this.drawnVersions.keySet().removeIf(this::outsideCanvas);
         this.drawEdgeStrips(cache, shiftChunksX, shiftChunksZ);
         if (this.initialized) {
             this.upload();
+        }
+    }
+
+    private void updateImportedMapsForOrigin(int originX, int originZ) {
+        if (this.importedStore != null) {
+            this.importedMaps = this.importedStore.intersecting(
+                    originX * 16 - 32, originZ * 16 - 32,
+                    (originX + CHUNKS_PER_SIDE) * 16 + 32,
+                    (originZ + CHUNKS_PER_SIDE) * 16 + 32);
+        } else {
+            this.importedMaps = List.of();
         }
     }
 
@@ -385,6 +684,7 @@ public final class MapCanvas {
         if (cache == null) {
             return;
         }
+        Level level = currentLevel();
         // 横向条带：左或右边缘的若干列。
         if (shiftChunksX != 0) {
             int firstDx = shiftChunksX > 0 ? CHUNKS_PER_SIDE - shiftChunksX : 0;
@@ -392,7 +692,7 @@ public final class MapCanvas {
             for (int i = 0; i < count; i++) {
                 int dx = firstDx + i;
                 for (int dz = 0; dz < CHUNKS_PER_SIDE; dz++) {
-                    this.redrawChunk(dx, dz, cache);
+                    this.redrawChunk(dx, dz, cache, level);
                 }
             }
         }
@@ -409,14 +709,14 @@ public final class MapCanvas {
                             continue;
                         }
                     }
-                    this.redrawChunk(dx, dz, cache);
+                    this.redrawChunk(dx, dz, cache, level);
                 }
             }
         }
     }
 
     /// 按画布局部坐标重绘单个区块槽位。
-    private void redrawChunk(int dx, int dz, MapDimensionCache cache) {
+    private void redrawChunk(int dx, int dz, MapDimensionCache cache, Level level) {
         int chunkX = this.originChunkX + dx;
         int chunkZ = this.originChunkZ + dz;
         int baseX = dx * ChunkMapData.SIZE;
@@ -424,7 +724,7 @@ public final class MapCanvas {
         long key = ((long) chunkX << 32) | (chunkZ & 0xFFFFFFFFL);
         ChunkMapData data = cache.get(chunkX, chunkZ).orElse(null);
         if (data != null) {
-            this.drawChunk(data, baseX, baseZ);
+            this.drawChunk(data, baseX, baseZ, level);
             this.drawnVersions.put(key, data.version());
         } else {
             // 未探索且未被队友同步的区块绘制网格底纹。
@@ -435,13 +735,19 @@ public final class MapCanvas {
 
     private void redraw(MapDimensionCache cache) {
         this.drawnVersions.clear();
-        this.fill(MapPalette.TRANSPARENT);
-        if (cache != null) {
+        if (cache == null) {
+            this.syncedCacheRevision = -1L;
+            this.fill(MapPalette.TRANSPARENT);
+        } else {
+            long revision = cache.revision();
+            this.updateImportedMapsForOrigin(this.originChunkX, this.originChunkZ);
+            Level level = currentLevel();
             for (int dx = 0; dx < CHUNKS_PER_SIDE; dx++) {
                 for (int dz = 0; dz < CHUNKS_PER_SIDE; dz++) {
-                    this.redrawChunk(dx, dz, cache);
+                    this.redrawChunk(dx, dz, cache, level);
                 }
             }
+            this.syncedCacheRevision = revision;
         }
         if (this.initialized) {
             this.upload();
@@ -450,25 +756,28 @@ public final class MapCanvas {
 
     /// 未探索区块底纹：深色底加每 4 像素的网格线，与已探索地形形成明确区分。
     private void drawUnexplored(int baseX, int baseZ) {
+        boolean hasImported = !this.importedMaps.isEmpty();
         for (int localZ = 0; localZ < ChunkMapData.SIZE; localZ++) {
+            boolean zLine = this.showUnexploredGrid && (localZ & 3) == 0;
             for (int localX = 0; localX < ChunkMapData.SIZE; localX++) {
-                boolean line = this.showUnexploredGrid && ((localX & 3) == 0 || (localZ & 3) == 0);
-                int imported = this.importedColor(baseX + localX, baseZ + localZ);
+                boolean line = zLine || (this.showUnexploredGrid && (localX & 3) == 0);
+                int imported = hasImported ? this.importedColor(baseX + localX, baseZ + localZ) : 0;
                 this.setPixel(baseX + localX, baseZ + localZ,
                         imported != 0 ? imported : line ? UNEXPLORED_GRID_COLOR : UNEXPLORED_BASE_COLOR);
             }
         }
     }
 
-    private void drawChunk(ChunkMapData data, int baseX, int baseZ) {
+    private void drawChunk(ChunkMapData data, int baseX, int baseZ, Level level) {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         int[] lighting = ChunkColorizer.lighting(data, this.colorScheme);
+        boolean hasImported = !this.importedMaps.isEmpty();
         for (int localZ = 0; localZ < ChunkMapData.SIZE; localZ++) {
             for (int localX = 0; localX < ChunkMapData.SIZE; localX++) {
                 int shadow = lighting == null ? 0 : lighting[localZ * ChunkMapData.SIZE + localX];
                 int color = ChunkColorizer.colorAt(data, localX, localZ, this.colorScheme,
-                        Minecraft.getInstance().level, cursor, shadow);
-                if (color == 0) color = this.importedColor(baseX + localX, baseZ + localZ);
+                        level, cursor, shadow);
+                if (color == 0 && hasImported) color = this.importedColor(baseX + localX, baseZ + localZ);
                 this.setPixel(baseX + localX, baseZ + localZ, color);
             }
         }
@@ -483,22 +792,43 @@ public final class MapCanvas {
     }
 
     private int importedColor(int x, int z) {
-        return MapColor.getColorFromPackedId(ImportedMapStore.pixelAt(this.importedMaps,
-                this.originChunkX * 16 + x, this.originChunkZ * 16 + z));
+        return importedColor(this.importedMaps, this.originChunkX, this.originChunkZ, x, z);
+    }
+
+    private static int importedColor(List<MapSnapshot> maps, int originChunkX, int originChunkZ,
+            int x, int z) {
+        return MapColor.getColorFromPackedId(ImportedMapStore.pixelAt(maps,
+                originChunkX * 16 + x, originChunkZ * 16 + z));
+    }
+
+    private static Level currentLevel() {
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft == null ? null : minecraft.level;
+    }
+
+    static int readPixel(NativeImage image, int x, int z) {
+        return image.getPixel(x, z);
     }
 
     /// 写入原生纹理坐标，X 向右、Y 向下，与原版地图纹理一致。
     private void setPixel(int x, int y, int argb) {
+        setPixel(this.image, x, y, argb);
+    }
+
+    private static void setPixel(NativeImage target, int x, int y, int argb) {
         if (x < 0 || x >= PIXELS || y < 0 || y >= PIXELS) {
             return;
         }
-        this.image.setPixel(x, y, argb);
+        target.setPixel(x, y, argb);
     }
 
     /// 释放纹理：从纹理管理器注销并关闭，避免注册表残留已关闭对象。
     public void close() {
         this.requestedOverview = null;
+        this.discardOverviewRead();
         this.drawnOverview = null;
+        this.drawnOverviewRevision = -1L;
+        this.syncedCacheRevision = -1L;
         try {
             if (this.initialized) {
                 Minecraft.getInstance().getTextureManager().release(this.textureId);
