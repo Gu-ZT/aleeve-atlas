@@ -4,6 +4,7 @@ import dev.dubhe.map.client.AtlasKeyMappings;
 import dev.dubhe.map.config.AtlasClientConfig;
 import dev.dubhe.map.config.AtlasClientConfigs;
 import dev.dubhe.map.config.ConfigBounds;
+import dev.dubhe.map.config.MinimapBorderStyle;
 import dev.dubhe.map.config.MinimapPosition;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -12,9 +13,17 @@ import net.minecraft.client.player.LocalPlayer;
 ///
 /// 同时供 HUD 渲染与实体雷达使用，保证地图像素与实体标记共用同一套坐标映射。
 public record MinimapLayout(int x, int y, int size, double centerWorldX, double centerWorldZ,
-        double zoom) {
+        double zoom, double borderWidth) {
     public MinimapLayout {
         zoom = ConfigBounds.clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+        // 小尺寸下为玩家指示器、方向文字和标点波纹保留足够的绘制空间。
+        double maxWidth = Math.min(MinimapBorderStyle.MAX_WIDTH, Math.max(0, outerRadius(size) - 16));
+        borderWidth = ConfigBounds.clamp(Double.isFinite(borderWidth) ? borderWidth
+                : MinimapBorderStyle.DEFAULT_WIDTH, 0, maxWidth);
+    }
+
+    public MinimapLayout(int x, int y, int size, double centerWorldX, double centerWorldZ, double zoom) {
+        this(x, y, size, centerWorldX, centerWorldZ, zoom, MinimapBorderStyle.DEFAULT_WIDTH);
     }
 
     public MinimapLayout(int x, int y, int size, double centerWorldX, double centerWorldZ) {
@@ -30,8 +39,6 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
     static final int MARGIN = 6;
     /// 小地图可见基准范围；纹理额外覆盖旋转余量。
     public static final int COVERED_BLOCKS = 16 * 9;
-    /// 地图内容与外轮廓之间的安全间距（GUI 像素）。
-    public static final int CLIP_INSET = 3;
 
     private static double focusProgress;
     private static long lastFocusUpdate;
@@ -70,7 +77,7 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         boolean cave = manager != null && manager.displaySlice().cave();
         double zoom = VIEW_ZOOM.sample(MinimapZoom.target(config, cave), config.map.smoothZoom, now);
         return new MinimapLayout(box[0], box[1], box[2],
-                position.x, position.z, zoom);
+                position.x, position.z, zoom, config.minimap.borderWidth);
     }
 
     /// 计算小地图的尺寸与左上角坐标：`[x, y, size]`。
@@ -111,6 +118,21 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         return COVERED_BLOCKS / this.zoom;
     }
 
+    /// 旧边框的外沿在面板内半个 GUI 像素处，与 minimap.vsh 一致。
+    private static double outerRadius(int size) {
+        return (size - 1) / 2.0;
+    }
+
+    /// 标记和覆层都限制在边框或渐隐区以内。
+    public double contentRadius() {
+        return outerRadius(this.size) - this.borderWidth;
+    }
+
+    /// 方形裁剪只能用整数坐标，向内取整以免覆层盖住边框。
+    public int clipInset() {
+        return (int) Math.ceil(this.size / 2.0 - this.contentRadius());
+    }
+
     /// 方形旋转前的绘制边长，保证旋转后的可视方形四角均有地形。
     public static int squareDrawSize(int visibleSize) {
         return (int) Math.ceil(visibleSize * Math.sqrt(2.0));
@@ -147,11 +169,15 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
 
     /// 判断屏幕坐标是否落在小地图范围内（圆形形态下按圆形判定）。
     public boolean contains(double screenX, double screenZ, boolean circular) {
+        return this.contains(screenX, screenZ, circular, 0.0);
+    }
+
+    public boolean contains(double screenX, double screenZ, boolean circular, double margin) {
         double centerX = this.x + this.size / 2.0;
         double centerZ = this.y + this.size / 2.0;
         double dx = screenX - centerX;
         double dz = screenZ - centerZ;
-        double half = Math.max(0.0, this.size / 2.0 - CLIP_INSET);
+        double half = this.contentRadius() - margin;
         if (circular) {
             return Math.sqrt(dx * dx + dz * dz) <= half;
         }
@@ -170,7 +196,7 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         double centerZ = this.y + this.size / 2.0;
         double dx = screenX - centerX;
         double dz = screenZ - centerZ;
-        double half = Math.max(0.0, this.size / 2.0 - CLIP_INSET);
+        double half = this.contentRadius();
         if (circular) {
             return Math.sqrt(dx * dx + dz * dz) <= half;
         }
@@ -195,7 +221,7 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         double centerZ = this.y + this.size / 2.0;
         double dx = screenX - centerX;
         double dz = screenZ - centerZ;
-        double limit = Math.max(0.0, this.size / 2.0 - CLIP_INSET - margin);
+        double limit = Math.max(0.0, this.contentRadius() - margin);
         if (circular) {
             double length = Math.sqrt(dx * dx + dz * dz);
             if (length > limit && length > 0.0) {

@@ -2,6 +2,8 @@ package dev.dubhe.map.client.map;
 
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
@@ -33,23 +35,27 @@ public final class AtlasRenderPipelines {
             .withPrimitiveTopology(PrimitiveTopology.QUADS)
             .buildSnippet();
 
-    /// 地图纹理的圆形裁剪管线：圆外直接丢弃像素，使圆形小地图之外保持游戏画面原样。
-    public static final RenderPipeline MINIMAP_CIRCLE = RenderPipeline
-            .builder(GUI_TEXTURED_SNIPPET)
-            .withLocation(AleeveAtlas.id("pipeline/minimap_circle"))
-            .withVertexShader(AleeveAtlas.id("core/minimap_circle"))
-            .withFragmentShader(AleeveAtlas.id("core/minimap_circle"))
+    /// 地形和边框共用一次绘制，避免裁剪半径量化和两个半透明边缘叠加产生的缝隙。
+    public static final RenderPipeline MINIMAP = RenderPipeline
+            .builder(RenderPipelines.GLOBALS_SNIPPET)
+            .withLocation(AleeveAtlas.id("pipeline/minimap"))
+            .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+            .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+            .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1)
+            .withVertexShader(AleeveAtlas.id("core/minimap"))
+            .withFragmentShader(AleeveAtlas.id("core/minimap"))
+            .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
+            .withVertexBinding(0, VertexFormat.builder(0)
+                    .addAttribute("Position", GpuFormat.RGB32_FLOAT)
+                    .addAttribute("Color", GpuFormat.RGBA8_UNORM)
+                    .addAttribute("UV0", GpuFormat.RG32_FLOAT)
+                    .addAttribute("UV1", GpuFormat.RG16_SINT)
+                    .addAttribute("UV2", GpuFormat.RG16_SINT)
+                    .addAttribute("UV3", GpuFormat.RG32_FLOAT)
+                    .build())
+            .withPrimitiveTopology(PrimitiveTopology.QUADS)
             .build();
-    public static final GuiPipeline MINIMAP_CIRCLE_GUI = GuiPipeline.of(() -> MINIMAP_CIRCLE);
-
-    /// 小地图边框独立绘制，避免玩家指示器样式影响边框。
-    public static final RenderPipeline MINIMAP_OVERLAY = RenderPipeline
-            .builder(GUI_TEXTURED_SNIPPET)
-            .withLocation(AleeveAtlas.id("pipeline/minimap_overlay"))
-            .withVertexShader(AleeveAtlas.id("core/minimap_overlay"))
-            .withFragmentShader(AleeveAtlas.id("core/minimap_overlay"))
-            .build();
-    public static final GuiPipeline MINIMAP_OVERLAY_GUI = GuiPipeline.of(() -> MINIMAP_OVERLAY);
+    public static final GuiPipeline MINIMAP_GUI = GuiPipeline.of(() -> MINIMAP);
 
     /// 世界地图光滑四角方向标，逆时针半臂使用空心轮廓。
     public static final RenderPipeline WORLD_COMPASS = markerPipeline(
@@ -99,8 +105,7 @@ public final class AtlasRenderPipelines {
 
     @SubscribeEvent
     public static void register(RegisterRenderPipelinesEvent event) {
-        event.registerStaticPipeline(MINIMAP_CIRCLE, RenderPassLayouts.COLOR_ONLY);
-        event.registerStaticPipeline(MINIMAP_OVERLAY, RenderPassLayouts.COLOR_ONLY);
+        event.registerStaticPipeline(MINIMAP, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(WORLD_COMPASS, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(PLAYER_DROPLET, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(MAP_MARKER_DOT, RenderPassLayouts.COLOR_ONLY);

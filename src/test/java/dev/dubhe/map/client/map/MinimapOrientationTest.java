@@ -1,10 +1,25 @@
 package dev.dubhe.map.client.map;
 
+import org.joml.Vector2f;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 /// 小地图旋转方向与固定北向模式测试。
 class MinimapOrientationTest {
+    @Test
+    void stationaryFrameSamplesTerrainUnderRotatingMarkers() {
+        var layout = new MinimapLayout(13, 27, 129, 1.25, -2.75, 1.625, 10);
+        for (float angle : new float[] { 0, 45, 90, 127.5F, -30 }) {
+            double[] point = layout.rotatedScreenPoint(layout.centerWorldX() + 12, layout.centerWorldZ() - 7, angle);
+            float dx = (float) ((point[0] - layout.x()) * 2 / layout.size() - 1);
+            float dy = (float) ((point[1] - layout.y()) * 2 / layout.size() - 1);
+            var uv = MinimapRenderState.terrainUv(104.25, 104.75, layout.coveredBlocks(), angle)
+                    .transformPosition(dx, dy, new Vector2f());
+            Assertions.assertEquals(116.25, uv.x * MapTexture.PIXELS, 0.0001);
+            Assertions.assertEquals(97.75, uv.y * MapTexture.PIXELS, 0.0001);
+        }
+    }
+
     @Test
     void squareCompassLabelsStayOnRotatedSquareEdge() {
         double center = 64.0;

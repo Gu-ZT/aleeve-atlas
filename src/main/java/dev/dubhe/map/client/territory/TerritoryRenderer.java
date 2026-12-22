@@ -86,7 +86,7 @@ public final class TerritoryRenderer {
         boolean dashed = group.borderStyle().dashed();
         double centerX = layout.x() + layout.size() / 2.0;
         double centerZ = layout.y() + layout.size() / 2.0;
-        double radius = layout.size() / 2.0 - MinimapLayout.CLIP_INSET;
+        double radius = layout.contentRadius();
 
         List<TerritoryRuns.Rect> rects = TerritoryRuns.rects(chunks);
         if (!circular) {
@@ -265,7 +265,7 @@ public final class TerritoryRenderer {
         }
         double centerX = layout.x() + layout.size() / 2.0;
         double centerZ = layout.y() + layout.size() / 2.0;
-        double radius = layout.size() / 2.0 - MinimapLayout.CLIP_INSET;
+        double radius = layout.contentRadius();
         for (CircleClip.FloatBand band : CircleClip.clipRect(x, y, x + width, y + height,
                 centerX, centerZ, radius)) {
             fillRect(graphics, band.left(), band.top(),
@@ -320,22 +320,11 @@ public final class TerritoryRenderer {
                 double screenZ = rotated[1];
                 double halfWidth = textWidth / 2.0;
                 double halfHeight = minecraft.font.lineHeight / 2.0;
-                double centerX = layout.x() + layout.size() / 2.0;
-                double centerZ = layout.y() + layout.size() / 2.0;
-                if (circular) {
-                    double halfDiagonal = Math.hypot(halfWidth, halfHeight);
-                    double dx = screenX - centerX;
-                    double dz = screenZ - centerZ;
-                    if (Math.hypot(dx, dz) + halfDiagonal
-                            > layout.size() / 2.0 - MinimapLayout.CLIP_INSET) {
-                        continue;
-                    }
-                } else if (screenX - halfWidth < layout.x() + MinimapLayout.CLIP_INSET
-                        || screenX + halfWidth > layout.x() + layout.size()
-                                - MinimapLayout.CLIP_INSET
-                        || screenZ - halfHeight < layout.y() + MinimapLayout.CLIP_INSET
-                        || screenZ + halfHeight > layout.y() + layout.size()
-                                - MinimapLayout.CLIP_INSET) {
+                boolean fits = circular
+                        ? layout.contains(screenX, screenZ, true, Math.hypot(halfWidth, halfHeight))
+                        : layout.contains(screenX - halfWidth, screenZ - halfHeight, false)
+                                && layout.contains(screenX + halfWidth, screenZ + halfHeight, false);
+                if (!fits) {
                     continue;
                 }
                 graphics.text(minecraft.font, group.displayName(),

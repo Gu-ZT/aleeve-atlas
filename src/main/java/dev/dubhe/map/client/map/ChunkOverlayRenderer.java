@@ -65,7 +65,7 @@ public final class ChunkOverlayRenderer {
                         seed != null && SlimeChunkTracker.isSlimeChunk(seed, chunkX, chunkZ),
                         left, top, 16.0 * blocksToPixels, 16.0 * blocksToPixels, circular,
                         layout.x() + layout.size() / 2.0, layout.y() + layout.size() / 2.0,
-                        layout.size() / 2.0 - MinimapLayout.CLIP_INSET);
+                        layout.contentRadius());
             }
         }
     }

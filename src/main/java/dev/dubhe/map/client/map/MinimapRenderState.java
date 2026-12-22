@@ -1,0 +1,84 @@
+package dev.dubhe.map.client.map;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import dev.dubhe.map.config.AtlasClientConfig;
+import dev.dubhe.map.config.MinimapBorderStyle;
+import dev.dubhe.map.util.ColorUtil;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
+import net.minecraft.client.gui.render.TextureSetup;
+import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
+import net.minecraft.resources.Identifier;
+import org.joml.Matrix3x2f;
+import org.joml.Matrix3x2fc;
+import org.joml.Vector2f;
+
+/// 固定在屏幕上的四边形。仅反向旋转地形 UV，边框和渐隐距离始终使用面板局部坐标。
+record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRectangle scissorArea,
+        ScreenRectangle bounds, MinimapLayout layout, Matrix3x2fc terrainUv, float brightness,
+        boolean circular, int style, int borderColor) implements GuiElementRenderState {
+    private static final Identifier WINDOW = Identifier.withDefaultNamespace("textures/gui/advancements/window.png");
+
+    static MinimapRenderState create(GuiGraphicsExtractor graphics, MapTexture texture,
+            MinimapLayout layout, AtlasClientConfig.Minimap config, boolean circular,
+            float rotationDegrees, float brightness) {
+        var textures = Minecraft.getInstance().getTextureManager();
+        var map = textures.getTexture(texture.textureId());
+        // 双采样器管线要求两个槽位都有绑定；非原版风格不必加载进度窗口。
+        var frame = config.borderStyle == MinimapBorderStyle.VANILLA ? textures.getTexture(WINDOW) : map;
+        var setup = TextureSetup.doubleTexture(map.textureView(), map.sampler(), frame.textureView(),
+                RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+        var pose = new Matrix3x2f(graphics.pose());
+        var scissor = graphics.peekScissorStack();
+        var bounds = new ScreenRectangle(layout.x(), layout.y(), layout.size(), layout.size())
+                .transformMaxBounds(pose);
+        var uv = terrainUv(texture.uvStartX(layout.centerWorldX(), 0),
+                texture.uvStartZ(layout.centerWorldZ(), 0), layout.coveredBlocks(), rotationDegrees);
+        int style = switch (config.borderStyle) {
+            case SOLID -> 0;
+            case VANILLA -> 1;
+            case FADE -> 2;
+        };
+        int color = config.borderStyle == MinimapBorderStyle.SOLID
+                ? ColorUtil.parseRgba(config.solidBorderColor, MinimapBorderStyle.DEFAULT_COLOR)
+                : MinimapBorderStyle.DEFAULT_COLOR;
+        return new MinimapRenderState(setup, pose, scissor, scissor == null ? bounds : scissor.intersection(bounds),
+                layout, uv, brightness, circular, style, color);
+    }
+
+    /// 将面板上的 [-1, 1] 坐标变换到地图纹理，保留玩家位置和缩放的小数部分。
+    static Matrix3x2f terrainUv(double centerX, double centerZ, double coveredBlocks, float rotationDegrees) {
+        return new Matrix3x2f()
+                .translation((float) (centerX / MapTexture.PIXELS), (float) (centerZ / MapTexture.PIXELS))
+                .rotate((float) Math.toRadians(-rotationDegrees))
+                .scale((float) (coveredBlocks / (2 * MapTexture.PIXELS)));
+    }
+
+    @Override
+    public GuiPipeline pipeline() {
+        return AtlasRenderPipelines.MINIMAP_GUI;
+    }
+
+    @Override
+    public void buildVertices(VertexConsumer vertices) {
+        vertex(vertices, -1, -1);
+        vertex(vertices, -1, 1);
+        vertex(vertices, 1, 1);
+        vertex(vertices, 1, -1);
+    }
+
+    private void vertex(VertexConsumer vertices, int dx, int dy) {
+        int size = layout.size();
+        Vector2f uv = terrainUv.transformPosition(dx, dy, new Vector2f());
+        int x = dx < 0 ? layout.x() : layout.x() + size;
+        int y = dy < 0 ? layout.y() : layout.y() + size;
+        vertices.addVertexWith2DPose(pose, x, y)
+                .setColor(borderColor).setUv(uv.x, uv.y)
+                .setUv1(dx * size, dy * size).setUv2(circular ? 1 : 0, style)
+                .setUv3((float) layout.borderWidth(), brightness);
+    }
+}
