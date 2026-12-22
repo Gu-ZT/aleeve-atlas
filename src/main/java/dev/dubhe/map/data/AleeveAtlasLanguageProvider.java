@@ -192,6 +192,12 @@ public class AleeveAtlasLanguageProvider extends LanguageProvider {
                 "Block: %s  XYZ: %s, %s, %s  Biome: %s");
         add("aleeve_atlas.screen.world_map.territory", "Territory: %s");
         add("aleeve_atlas.screen.world_map.unknown", "Unknown");
+        add("aleeve_atlas.dimension.overworld", "Overworld");
+        add("aleeve_atlas.dimension.the_nether", "The Nether");
+        add("aleeve_atlas.dimension.the_end", "The End");
+        add("aleeve_atlas.screen.world_map.dimension_tip", "Switch the dimension displayed on the world map");
+        add("aleeve_atlas.screen.world_map.dimension_current", "(Current)");
+        add("aleeve_atlas.screen.world_map.dimension_teammates", "(%s teammate(s))");
         add("aleeve_atlas.ping.type.general", "General");
         add("aleeve_atlas.ping.type.danger", "Danger");
         add("aleeve_atlas.ping.type.warning", "Warning");

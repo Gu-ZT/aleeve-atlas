@@ -149,7 +149,7 @@ public final class MinimapRenderer {
                 overlayX, overlayY, 0.0F, 0.0F, overlaySize, overlaySize,
                 2, 2, 2, 2, tint);
 
-        PlayerIndicatorRenderer.draw(graphics, config.minimap.playerIndicator,
+        PlayerIndicatorRenderer.draw(graphics, config.map.playerIndicator,
                 x + size / 2d, y + size / 2d, player.getYRot(), rotationDegrees,
                 PlayerIndicatorRenderer.minimapScale(layout));
 

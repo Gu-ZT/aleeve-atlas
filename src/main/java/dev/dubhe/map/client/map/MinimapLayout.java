@@ -68,7 +68,7 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         var position = player.getPosition(minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false));
         ClientMapManager manager = AtlasClientMap.manager();
         boolean cave = manager != null && manager.displaySlice().cave();
-        double zoom = VIEW_ZOOM.sample(MinimapZoom.target(config, cave), config.minimap.smoothZoom, now);
+        double zoom = VIEW_ZOOM.sample(MinimapZoom.target(config, cave), config.map.smoothZoom, now);
         return new MinimapLayout(box[0], box[1], box[2],
                 position.x, position.z, zoom);
     }

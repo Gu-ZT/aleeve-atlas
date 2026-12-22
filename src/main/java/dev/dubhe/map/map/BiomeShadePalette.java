@@ -3,6 +3,7 @@ package dev.dubhe.map.map;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.world.level.FoliageColor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -17,8 +18,10 @@ import java.util.Set;
 final class BiomeShadePalette {
     private static final int MAX_DEPTH = 15;
     private static final int MAX_SHADOW_DISTANCE = 2;
+    private static final int LILY_PAD_COLOR = 0x208030;
     private static final Set<Block> GRASS_BLOCKS = Set.of(
-            Blocks.GRASS_BLOCK, Blocks.SHORT_GRASS, Blocks.TALL_GRASS, Blocks.LILY_PAD);
+            Blocks.GRASS_BLOCK, Blocks.SHORT_GRASS, Blocks.TALL_GRASS,
+            Blocks.FERN, Blocks.LARGE_FERN, Blocks.BUSH, Blocks.SUGAR_CANE);
     private static final Set<Block> FOLIAGE_BLOCKS = Set.of(
             Blocks.OAK_LEAVES, Blocks.JUNGLE_LEAVES, Blocks.ACACIA_LEAVES,
             Blocks.DARK_OAK_LEAVES, Blocks.MANGROVE_LEAVES, Blocks.VINE);
@@ -26,6 +29,51 @@ final class BiomeShadePalette {
             Blocks.WATER, Blocks.WATER_CAULDRON, Blocks.BUBBLE_COLUMN);
 
     private BiomeShadePalette() {
+    }
+
+    /// 原版配色方案下植被的群系/固定基色（24 位 RGB）；非植被返回 -1。
+    static int vanillaVegetationColor(BlockState state, int worldX, int worldZ, Holder<Biome> biome) {
+        if (biome == null) {
+            return -1;
+        }
+        Block block = state.getBlock();
+        if (block == Blocks.SPRUCE_LEAVES) {
+            return FoliageColor.FOLIAGE_EVERGREEN & 0xFFFFFF;
+        }
+        if (block == Blocks.BIRCH_LEAVES) {
+            return FoliageColor.FOLIAGE_BIRCH & 0xFFFFFF;
+        }
+        if (block == Blocks.LILY_PAD) {
+            return LILY_PAD_COLOR;
+        }
+        if (GRASS_BLOCKS.contains(block)) {
+            return BiomeColors.GRASS_COLOR_RESOLVER.getColor(biome.value(), worldX, worldZ) & 0xFFFFFF;
+        }
+        if (FOLIAGE_BLOCKS.contains(block)) {
+            return BiomeColors.FOLIAGE_COLOR_RESOLVER.getColor(biome.value(), worldX, worldZ) & 0xFFFFFF;
+        }
+        return -1;
+    }
+
+    /// 纯色值解析入口，供单元测试验证植被筛选规则。
+    static int vanillaVegetationColor(BlockState state, int grassRgb, int foliageRgb) {
+        Block block = state.getBlock();
+        if (block == Blocks.SPRUCE_LEAVES) {
+            return FoliageColor.FOLIAGE_EVERGREEN & 0xFFFFFF;
+        }
+        if (block == Blocks.BIRCH_LEAVES) {
+            return FoliageColor.FOLIAGE_BIRCH & 0xFFFFFF;
+        }
+        if (block == Blocks.LILY_PAD) {
+            return LILY_PAD_COLOR;
+        }
+        if (GRASS_BLOCKS.contains(block)) {
+            return grassRgb & 0xFFFFFF;
+        }
+        if (FOLIAGE_BLOCKS.contains(block)) {
+            return foliageRgb & 0xFFFFFF;
+        }
+        return -1;
     }
 
     /// 按群系对草地、树叶和水体进行乘法染色。

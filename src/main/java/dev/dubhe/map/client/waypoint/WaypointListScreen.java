@@ -13,12 +13,14 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/// 当前维度的路径点管理列表，先选择条目，再使用底部按钮执行操作。
+/// 指定维度的路径点管理列表，先选择条目，再使用底部按钮执行操作。
 public final class WaypointListScreen extends Screen {
     private static final int ROW_HEIGHT = 24;
     private static final int LIST_TOP = 36;
@@ -26,6 +28,7 @@ public final class WaypointListScreen extends Screen {
     private static final int BOTTOM_RESERVED = 78;
 
     private final Screen parent;
+    private final ResourceKey<Level> targetDimension;
     private final List<Waypoint> entries = new ArrayList<>();
     private final List<Button> selectionButtons = new ArrayList<>();
     private int scrollOffset;
@@ -38,8 +41,21 @@ public final class WaypointListScreen extends Screen {
     private Button shareableButton;
 
     public WaypointListScreen(Screen parent) {
+        this(parent, null);
+    }
+
+    public WaypointListScreen(Screen parent, ResourceKey<Level> dimension) {
         super(Component.translatable("aleeve_atlas.screen.waypoint_list"));
         this.parent = parent;
+        this.targetDimension = dimension;
+    }
+
+    private ResourceKey<Level> activeDimension() {
+        if (this.targetDimension != null) {
+            return this.targetDimension;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft.level == null ? null : minecraft.level.dimension();
     }
 
     @Override
@@ -55,9 +71,9 @@ public final class WaypointListScreen extends Screen {
 
     void reloadEntries() {
         this.entries.clear();
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level != null) {
-            this.entries.addAll(ClientWaypoints.allInDimension(minecraft.level.dimension()));
+        ResourceKey<Level> dimension = this.activeDimension();
+        if (dimension != null) {
+            this.entries.addAll(ClientWaypoints.allInDimension(dimension));
         }
         if (this.selectedWaypoint() == null) {
             this.selectedId = null;
@@ -139,8 +155,9 @@ public final class WaypointListScreen extends Screen {
 
     private void create() {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player != null) {
-            minecraft.gui.setScreen(new WaypointEditScreen(this, minecraft.player.blockPosition()));
+        ResourceKey<Level> dimension = this.activeDimension();
+        if (minecraft.player != null && dimension != null) {
+            minecraft.gui.setScreen(new WaypointEditScreen(this, minecraft.player.blockPosition(), dimension));
         }
     }
 
@@ -184,7 +201,7 @@ public final class WaypointListScreen extends Screen {
     private void teleportSelected() {
         Waypoint waypoint = this.selectedWaypoint();
         if (waypoint != null) {
-            WaypointActions.teleport(waypoint.pos());
+            WaypointActions.teleport(waypoint.dimension(), waypoint.pos());
         }
     }
 
@@ -193,10 +210,7 @@ public final class WaypointListScreen extends Screen {
         if (waypoint == null) {
             return;
         }
-        var store = ClientWaypoints.store();
-        if (store != null) {
-            store.remove(waypoint.id());
-        }
+        ClientWaypoints.removeInDimension(waypoint);
         if (AtlasClientConfigs.CONFIG.waypoint.sendPolicy == WaypointSendPolicy.AUTO_SYNC) {
             ClientWaypoints.shareDelete(waypoint);
         }

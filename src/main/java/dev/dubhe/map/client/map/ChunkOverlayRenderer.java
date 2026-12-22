@@ -3,6 +3,8 @@ package dev.dubhe.map.client.map;
 import dev.dubhe.map.config.AtlasClientConfig;
 import dev.dubhe.map.map.ChunkMapData;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 
 /// 区块边界和史莱姆区块覆盖层。
 public final class ChunkOverlayRenderer {
@@ -15,11 +17,18 @@ public final class ChunkOverlayRenderer {
 
     public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             double centerX, double centerZ, float pixelsPerChunk, int width, int height) {
+        renderOnWorldMap(graphics, config, Level.OVERWORLD, centerX, centerZ, pixelsPerChunk, width, height);
+    }
+
+    public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
+            ResourceKey<Level> dimension, double centerX, double centerZ, float pixelsPerChunk,
+            int width, int height) {
+        boolean showSlime = config.map.showSlimeChunks && Level.OVERWORLD.equals(dimension);
         if (pixelsPerChunk < WORLD_MAP_MIN_OVERLAY_PIXELS_PER_CHUNK
-                || (!config.worldMap.showChunkGrid && !config.worldMap.showSlimeChunks)) {
+                || (!config.map.showChunkGrid && !showSlime)) {
             return;
         }
-        Long seed = config.worldMap.showSlimeChunks ? SlimeChunkTracker.currentSeed() : null;
+        Long seed = showSlime ? SlimeChunkTracker.currentSeed() : null;
         int minX = chunkAt(centerX - width / 2.0 / pixelsPerChunk);
         int maxX = chunkAt(centerX + width / 2.0 / pixelsPerChunk);
         int minZ = chunkAt(centerZ - height / 2.0 / pixelsPerChunk);
@@ -28,7 +37,7 @@ public final class ChunkOverlayRenderer {
             for (int chunkZ = minZ; chunkZ <= maxZ; chunkZ++) {
                 double left = width / 2.0 + (chunkX * 16.0 - centerX) * pixelsPerChunk;
                 double top = height / 2.0 + (chunkZ * 16.0 - centerZ) * pixelsPerChunk;
-                drawCell(graphics, config.worldMap.showChunkGrid,
+                drawCell(graphics, config.map.showChunkGrid,
                         seed != null && SlimeChunkTracker.isSlimeChunk(seed, chunkX, chunkZ),
                         left, top, 16.0 * pixelsPerChunk, 16.0 * pixelsPerChunk,
                         false, 0.0, 0.0, 0.0);
@@ -38,10 +47,10 @@ public final class ChunkOverlayRenderer {
 
     public static void renderOnMinimap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             MinimapLayout layout, boolean circular) {
-        if (!config.minimap.showChunkGrid && !config.minimap.showSlimeChunks) {
+        if (!config.map.showChunkGrid && !config.map.showSlimeChunks) {
             return;
         }
-        Long seed = config.minimap.showSlimeChunks ? SlimeChunkTracker.currentSeed() : null;
+        Long seed = config.map.showSlimeChunks ? SlimeChunkTracker.currentSeed() : null;
         double blocksToPixels = minimapBlocksToPixels(layout);
         int drawPixels = circular ? layout.size() : MinimapLayout.squareDrawSize(layout.size());
         // 方形地图扩大旋转覆盖范围；比例始终与地形、雷达共用连续的视野缩放。
@@ -52,7 +61,7 @@ public final class ChunkOverlayRenderer {
             for (int chunkZ = centerChunkZ - range; chunkZ <= centerChunkZ + range; chunkZ++) {
                 double left = layout.worldToScreenX(chunkX * 16.0);
                 double top = layout.worldToScreenZ(chunkZ * 16.0);
-                drawCell(graphics, config.minimap.showChunkGrid,
+                drawCell(graphics, config.map.showChunkGrid,
                         seed != null && SlimeChunkTracker.isSlimeChunk(seed, chunkX, chunkZ),
                         left, top, 16.0 * blocksToPixels, 16.0 * blocksToPixels, circular,
                         layout.x() + layout.size() / 2.0, layout.y() + layout.size() / 2.0,

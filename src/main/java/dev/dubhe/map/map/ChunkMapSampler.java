@@ -3,10 +3,16 @@ package dev.dubhe.map.map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.GlowLichenBlock;
+import net.minecraft.world.level.block.HangingRootsBlock;
+import net.minecraft.world.level.block.VegetationBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
@@ -17,6 +23,22 @@ import net.minecraft.world.level.material.MapColor;
 /// 每列自顶向下寻找具有地图色的方块，并保存重算配色所需的高度、流体和群系信息。
 public final class ChunkMapSampler {
     private ChunkMapSampler() {
+    }
+
+    /// 忽略可替换的地面与附着植株（如草、高草、蕨、藤蔓、枯叶堆等），避免遮挡实际地表并产生虚假高度阴影。
+    /// 流体与积雪虽在原版中也属于 replaceable，但不属于植株，必须保留。
+    static boolean isIgnoredReplaceablePlant(BlockState state) {
+        if (state.isAir() || !state.getFluidState().isEmpty()) {
+            return false;
+        }
+        if (!state.canBeReplaced() && !state.is(BlockTags.REPLACEABLE)) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return block instanceof VegetationBlock
+                || block instanceof VineBlock
+                || block instanceof HangingRootsBlock
+                || block instanceof GlowLichenBlock;
     }
 
     /// 采样一个已加载区块；区块未加载时返回 {@code null}。
@@ -51,7 +73,8 @@ public final class ChunkMapSampler {
                     cursor.set(worldX, y, worldZ);
                     BlockState state = chunk.getBlockState(cursor);
                     FluidState fluid = state.getFluidState();
-                    if (!column.visible(state) || (fluid.isEmpty()
+                    if (!column.visible(state) || isIgnoredReplaceablePlant(state)
+                            || (fluid.isEmpty()
                             && state.getMapColor(level, cursor) == MapColor.NONE)) {
                         continue;
                     }

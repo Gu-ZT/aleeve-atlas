@@ -31,7 +31,11 @@ public final class ImportedMapRenderer {
     private ImportedMapRenderer() { }
 
     public static void draw(GuiGraphicsExtractor graphics, double centerX, double centerZ, float zoom, int width, int height) {
-        var store = ClientCartography.currentStore();
+        draw(graphics, centerX, centerZ, zoom, width, height, null);
+    }
+
+    public static void draw(GuiGraphicsExtractor graphics, double centerX, double centerZ, float zoom, int width, int height, String dimensionId) {
+        var store = dimensionId == null ? ClientCartography.currentStore() : ClientCartography.store(dimensionId);
         if (store == null) return;
         var maps = store.intersecting((int) Math.floor(centerX - width / (2.0 * zoom)),
                 (int) Math.floor(centerZ - height / (2.0 * zoom)), (int) Math.ceil(centerX + width / (2.0 * zoom)),

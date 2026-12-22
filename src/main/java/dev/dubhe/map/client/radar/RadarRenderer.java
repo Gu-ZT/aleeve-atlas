@@ -7,6 +7,7 @@ import dev.dubhe.map.client.map.WorldMapScreen;
 import dev.dubhe.map.config.AtlasClientConfig;
 import dev.dubhe.map.config.MinimapShape;
 import dev.dubhe.map.config.ConfigBounds;
+import dev.dubhe.map.config.NonTeamVisibility;
 import dev.dubhe.map.config.RadarDotShape;
 import dev.dubhe.map.config.RadarDisplayMode;
 import dev.dubhe.map.map.MapPalette;
@@ -19,10 +20,12 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.SpawnEggItem;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -54,8 +57,11 @@ public final class RadarRenderer {
     /// 在小地图上绘制雷达标记。
     public static void render(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             MinimapLayout layout, Minecraft minecraft, double rotationDegrees) {
+        if (minecraft.level == null) {
+            return;
+        }
         boolean circular = config.minimap.shape == MinimapShape.CIRCLE;
-        renderMarkers(graphics, config, minecraft, new MarkerProjection() {
+        renderMarkers(graphics, config, minecraft, minecraft.level.dimension(), new MarkerProjection() {
             @Override
             public double screenX(Vec3 position) {
                 return layout.rotatedScreenPoint(position.x, position.z, rotationDegrees)[0];
@@ -95,7 +101,18 @@ public final class RadarRenderer {
     public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             Minecraft minecraft, double centerX, double centerZ, float pixelsPerChunk,
             int viewWidth, int viewHeight) {
-        renderMarkers(graphics, config, minecraft, new MarkerProjection() {
+        if (minecraft.level == null) {
+            return;
+        }
+        renderOnWorldMap(graphics, config, minecraft, minecraft.level.dimension(),
+                centerX, centerZ, pixelsPerChunk, viewWidth, viewHeight);
+    }
+
+    /// 在指定维度的世界地图上绘制雷达标记；跨维度时仅展示该维度的远端玩家。
+    public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
+            Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
+            float pixelsPerChunk, int viewWidth, int viewHeight) {
+        renderMarkers(graphics, config, minecraft, viewedDimension, new MarkerProjection() {
             @Override
             public double screenX(Vec3 position) {
                 return viewWidth / 2.0 + (position.x - centerX) * pixelsPerChunk;
@@ -115,15 +132,16 @@ public final class RadarRenderer {
     }
 
     private static void renderMarkers(GuiGraphicsExtractor graphics, AtlasClientConfig config,
-            Minecraft minecraft, MarkerProjection projection) {
+            Minecraft minecraft, ResourceKey<Level> targetDimension, MarkerProjection projection) {
         ClientLevel level = minecraft.level;
         LocalPlayer player = minecraft.player;
-        if (level == null || player == null) {
+        if (level == null || player == null || targetDimension == null) {
             return;
         }
         if (config.radar.displayMode == RadarDisplayMode.OFF) {
             return;
         }
+        boolean sameDimension = targetDimension.equals(level.dimension());
         RadarDisplayMode mode = config.radar.displayMode;
         boolean showIcons = mode == RadarDisplayMode.ICON;
         boolean playerListDown = playerListHeld(minecraft);
@@ -134,18 +152,20 @@ public final class RadarRenderer {
         int maxDistance = AtlasSession.maxRadarDistance();
         double maxDistanceSq = (double) maxDistance * maxDistance;
 
-        List<RadarTarget<Entity>> targets = collectTargets(
-                level.entitiesForRendering(),
-                ClientPlayerPositions.remotePlayers(),
-                Entity::getUUID);
+        List<RadarTarget<Entity>> targets = sameDimension
+                ? collectTargets(level.entitiesForRendering(),
+                        ClientPlayerPositions.remotePlayersIn(targetDimension), Entity::getUUID)
+                : collectTargets(List.of(),
+                        ClientPlayerPositions.remotePlayersIn(targetDimension), Entity::getUUID);
 
         float partialTick = minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         for (RadarTarget<Entity> target : targets) {
             Entity entity = target.entity();
             boolean sharedPlayer = entity instanceof Player
-                    && (RadarStyle.isTeammate(entity) || ClientPlayerPositions.sharedVisible(entity.getUUID()));
+                    && (RadarStyle.isTeammate(entity)
+                            || ClientPlayerPositions.sharedVisible(entity.getUUID(), targetDimension));
             if (entity == player || entity.isRemoved()
-                    || (!sharedPlayer && entity.distanceToSqr(player) > maxDistanceSq)) {
+                    || (sameDimension && !sharedPlayer && entity.distanceToSqr(player) > maxDistanceSq)) {
                 continue;
             }
             RadarCategory category = RadarCategory.classify(entity);
@@ -155,9 +175,18 @@ public final class RadarRenderer {
             }
             float opacity = 1.0F;
             if (category == RadarCategory.PLAYER && !RadarStyle.isTeammate(entity)) {
-                opacity = VisibilityGate.opacity(level, player, entity);
-                if (opacity <= 0.0F) {
-                    continue;
+                if (sameDimension) {
+                    opacity = VisibilityGate.opacity(level, player, entity);
+                    if (opacity <= 0.0F) {
+                        continue;
+                    }
+                } else {
+                    NonTeamVisibility policy = AtlasSession.nonTeamVisibility();
+                    if (policy == NonTeamVisibility.NEVER
+                            || (policy == NonTeamVisibility.VISIBLE_ONLY
+                                    && !ClientPlayerPositions.sharedVisible(entity.getUUID(), targetDimension))) {
+                        continue;
+                    }
                 }
             }
             // 已加载实体与小地图中心使用同一帧插值；同步代理不参与世界 tick，不能使用其旧坐标插值。

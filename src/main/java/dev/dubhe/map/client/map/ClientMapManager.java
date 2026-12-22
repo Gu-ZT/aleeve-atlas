@@ -2,6 +2,7 @@ package dev.dubhe.map.client.map;
 
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.config.AtlasClientConfigs;
+import dev.dubhe.map.config.CaveMapMode;
 import dev.dubhe.map.config.MapColorScheme;
 import dev.dubhe.map.map.CaveMode;
 import dev.dubhe.map.map.MapSlice;
@@ -21,10 +22,14 @@ import net.minecraft.world.level.Level;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /// 客户端地图数据管理器。
 ///
@@ -43,8 +48,13 @@ public final class ClientMapManager {
     private static final DirtyChunks DIRTY_SURFACE_CHUNKS = new DirtyChunks();
     private static final DirtyChunks DIRTY_CAVE_CHUNKS = new DirtyChunks();
 
+    public record ViewCache(MapDimensionCache cache, boolean caveView) {
+    }
+
     private final MapTexture texture = new MapTexture(AleeveAtlas.id("minimap"));
     private final Map<String, MapDimensionCache> caches = new HashMap<>();
+    private final Map<String, MapDimensionCache> externalCaveCaches = new HashMap<>();
+    private final Set<ResourceKey<Level>> knownDimensions = new LinkedHashSet<>();
     /// 洞穴分层缓存：与地表缓存并行存在，切回地表时立即恢复。
     private MapDimensionCache caveCache;
     private String currentServerKey;
@@ -62,6 +72,46 @@ public final class ClientMapManager {
     /// 显示层与同步地表缓存分离，洞穴数据不能通过现有地表协议覆盖队友的地表图。
     public MapDimensionCache displayCache() {
         return this.displaySlice.cave() && this.caveCache != null ? this.caveCache : this.currentCache();
+    }
+
+    /// 返回指定维度用于世界地图显示的缓存；跨维度下界/洞穴优先使用已落盘的完整洞穴层。
+    public ViewCache viewCacheFor(ResourceKey<Level> dimension) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || dimension == null) {
+            return new ViewCache(null, false);
+        }
+        if (dimension.equals(minecraft.level.dimension())) {
+            return new ViewCache(this.displayCache(), this.displaySlice.cave());
+        }
+        String serverKey = serverKey(minecraft);
+        MapDimensionCache surface = this.cacheFor(minecraft, serverKey, dimension);
+        Path dimDir = AtlasPaths.dimensionDir(gameDir(minecraft), serverKey, dimension.identifier());
+        Path fullCaveDir = dimDir.resolve("caves").resolve(MapSlice.FULL_CAVE.cacheLayer());
+        boolean hasFullCave = hasRegionFiles(fullCaveDir);
+        boolean hasSurface = !surface.loadedChunks().isEmpty() || hasRegionFiles(dimDir);
+        if (hasFullCave && ((Level.NETHER.equals(dimension)
+                && AtlasClientConfigs.CONFIG.caves.ceilingDimensionMode == CaveMapMode.FULL)
+                || !hasSurface)) {
+            String key = serverKey + "/" + dimension.identifier() + "/full";
+            return new ViewCache(this.externalCaveCaches.computeIfAbsent(key,
+                    ignored -> new MapDimensionCache(fullCaveDir)), true);
+        }
+        return new ViewCache(surface, false);
+    }
+
+    public Set<ResourceKey<Level>> cachedDimensions() {
+        return Set.copyOf(this.knownDimensions);
+    }
+
+    private static boolean hasRegionFiles(Path dir) {
+        if (!Files.isDirectory(dir)) {
+            return false;
+        }
+        try (var paths = Files.newDirectoryStream(dir, "r.*.*.nbt")) {
+            return paths.iterator().hasNext();
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /// 注册纹理；资源重载后需重新注册。
@@ -100,7 +150,7 @@ public final class ClientMapManager {
             return;
         }
         String serverKey = serverKey(minecraft);
-        MapColorScheme scheme = AtlasClientConfigs.CONFIG.minimap.colorScheme;
+        MapColorScheme scheme = AtlasClientConfigs.CONFIG.map.colorScheme;
         boolean paletteChanged = scheme != this.colorScheme;
         boolean schemeChanged = paletteChanged || this.depthShading != AtlasClientConfigs.CONFIG.caves.depthShading;
         this.depthShading = AtlasClientConfigs.CONFIG.caves.depthShading;
@@ -245,6 +295,9 @@ public final class ClientMapManager {
         for (MapDimensionCache cache : this.caches.values()) {
             cache.flush();
         }
+        for (MapDimensionCache cache : this.externalCaveCaches.values()) {
+            cache.flush();
+        }
         // 洞穴分层缓存独立于地表缓存，必须一并写入磁盘。
         if (this.caveCache != null) {
             this.caveCache.flush();
@@ -256,6 +309,11 @@ public final class ClientMapManager {
             this.caveCache.flush();
             this.caveCache = null;
         }
+        for (MapDimensionCache cache : this.externalCaveCaches.values()) {
+            cache.flush();
+        }
+        this.externalCaveCaches.clear();
+        this.knownDimensions.clear();
         this.caches.clear();
         this.caveTracker.reset();
         this.displaySlice = MapSlice.SURFACE;
@@ -268,6 +326,7 @@ public final class ClientMapManager {
     }
 
     private MapDimensionCache cacheFor(Minecraft minecraft, String serverKey, ResourceKey<Level> dimension) {
+        this.knownDimensions.add(dimension);
         String key = serverKey + "/" + dimension.identifier();
         return this.caches.computeIfAbsent(key, ignored -> {
             Path base = AtlasPaths.dimensionDir(gameDir(minecraft), serverKey, dimension.identifier());

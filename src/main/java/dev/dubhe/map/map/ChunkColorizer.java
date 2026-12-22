@@ -43,7 +43,23 @@ public final class ChunkColorizer {
         MapColor.Brightness brightness = pixel.vanillaMapColor() == MapColor.WATER
                 ? MapPalette.brightnessForWater(pixel.fluidDepth(), worldX, worldZ)
                 : MapPalette.brightnessForTerrain(height, referenceHeight, worldX, worldZ);
-        return caveShade(data, pixel, height, MapPalette.colorOf(pixel.vanillaMapColor(), brightness));
+        int vegetationRgb = BiomeShadePalette.vanillaVegetationColor(pixel.state(), worldX, worldZ,
+                resolveBiome(level, pixel.biomeId()));
+        int baseColor = vegetationRgb >= 0
+                ? MapPalette.colorOfRgb(vegetationRgb, brightness)
+                : MapPalette.colorOf(pixel.vanillaMapColor(), brightness);
+        return caveShade(data, pixel, height, baseColor);
+    }
+
+    private static Holder<Biome> resolveBiome(Level level, String biomeId) {
+        if (level == null || biomeId == null || biomeId.isEmpty()) {
+            return null;
+        }
+        Identifier id = Identifier.tryParse(biomeId);
+        if (id == null) {
+            return null;
+        }
+        return level.registryAccess().lookupOrThrow(Registries.BIOME).get(id).orElse(null);
     }
 
     private static int caveShade(ChunkMapData data, ChunkMapData.PixelState pixel, int height, int color) {
@@ -58,9 +74,11 @@ public final class ChunkColorizer {
     private static int biomeColor(ChunkMapData.PixelState pixel,
             int height, int worldX, int worldZ, Level level,
             BlockPos.MutableBlockPos cursor, int shadow) {
-        Holder<Biome> biome = level.registryAccess().lookupOrThrow(Registries.BIOME)
-                .get(Identifier.parse(pixel.biomeId()))
-                .orElseThrow(() -> new IllegalArgumentException("Unknown biome " + pixel.biomeId()));
+        Holder<Biome> biome = resolveBiome(level, pixel.biomeId());
+        if (biome == null) {
+            return BiomeShadePalette.applyShadow(
+                    MapPalette.colorOf(pixel.mapColor(), MapColor.Brightness.NORMAL), shadow);
+        }
         cursor.set(worldX, height, worldZ);
         int color = BiomeShadePalette.colorWithBiome(pixel.mapColor().col,
                 pixel.state(), biome, cursor);

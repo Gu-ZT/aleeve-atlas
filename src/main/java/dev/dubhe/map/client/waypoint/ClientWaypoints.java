@@ -2,6 +2,7 @@ package dev.dubhe.map.client.waypoint;
 
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.AtlasSession;
+import dev.dubhe.map.config.AtlasClientConfig;
 import dev.dubhe.map.config.AtlasClientConfigs;
 import dev.dubhe.map.config.WaypointSendPolicy;
 import dev.dubhe.map.storage.ServerKey;
@@ -73,9 +74,6 @@ public final class ClientWaypoints {
             cached = WaypointStore.open(minecraft.gameDirectory.toPath(), key,
                     minecraft.level.dimension());
             STORES.put(dimensionId, cached);
-            if (!AtlasClientConfigs.CONFIG.waypoint.keepDeathPoints) {
-                cached.pruneDeathPoints();
-            }
         }
         store = cached;
         return cached;
@@ -192,11 +190,7 @@ public final class ClientWaypoints {
 
     /// 修改已有路径点（启用状态、私密标记等），自动同步策略下广播变更。
     public static void update(Waypoint waypoint) {
-        WaypointStore waypointStore = store();
-        if (waypointStore == null) {
-            return;
-        }
-        waypointStore.upsert(waypoint);
+        upsertInDimension(waypoint);
         if (AtlasClientConfigs.CONFIG.waypoint.sendPolicy
                 == WaypointSendPolicy.AUTO_SYNC) {
             shareIfAllowed(waypoint);
@@ -205,15 +199,31 @@ public final class ClientWaypoints {
 
     /// 新增路径点（按自动同步策略下发往服务端）。
     public static void add(Waypoint waypoint) {
-        WaypointStore waypointStore = store();
-        if (waypointStore == null) {
-            return;
-        }
-        waypointStore.upsert(waypoint);
+        upsertInDimension(waypoint);
         if (AtlasClientConfigs.CONFIG.waypoint.sendPolicy
                 == WaypointSendPolicy.AUTO_SYNC) {
             shareIfAllowed(waypoint);
         }
+    }
+
+    /// 已知存在路径点的全部维度（供世界地图维度切换菜单使用）。
+    public static List<ResourceKey<Level>> knownDimensions() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) {
+            return List.of();
+        }
+        List<ResourceKey<Level>> dimensions = new ArrayList<>();
+        for (WaypointStore loaded : STORES.values()) {
+            if (!loaded.all().isEmpty() && !dimensions.contains(loaded.dimension())) {
+                dimensions.add(loaded.dimension());
+            }
+        }
+        for (WaypointStore disk : WaypointStore.openAll(minecraft.gameDirectory.toPath(), serverKey(minecraft))) {
+            if (!disk.all().isEmpty() && !dimensions.contains(disk.dimension())) {
+                dimensions.add(disk.dimension());
+            }
+        }
+        return dimensions;
     }
 
     /// 自动同步策略下的广播：私密路径点不参与，避免被自动分享。
@@ -287,6 +297,14 @@ public final class ClientWaypoints {
     ///
     /// 使用客户端专属的 `ClientPlayerNetworkEvent.Clone`：服务端的 `PlayerEvent.Clone`
     /// 不会在客户端触发，此前订阅错误导致死亡点功能实际不可用。
+    static Waypoint createDeathPoint(BlockPos pos, ResourceKey<Level> dimension,
+            AtlasClientConfig.Waypoint config) {
+        if (!config.enableDeathPoints) {
+            return null;
+        }
+        return Waypoint.deathPoint(pos, dimension, !config.deathPointsHiddenByDefault);
+    }
+
     @SubscribeEvent
     public static void onPlayerClone(ClientPlayerNetworkEvent.Clone event) {
         var oldPlayer = event.getOldPlayer();
@@ -301,13 +319,16 @@ public final class ClientWaypoints {
         if (waypointStore == null) {
             return;
         }
-        Waypoint death = Waypoint.deathPoint(oldPlayer.blockPosition(),
-                oldPlayer.level().dimension());
+        Waypoint death = createDeathPoint(oldPlayer.blockPosition(),
+                oldPlayer.level().dimension(), AtlasClientConfigs.CONFIG.waypoint);
+        if (death == null) {
+            return;
+        }
         // 不保留历史死亡点时先清掉旧点，再写入本次死亡点；
         // 顺序反了会把刚写入的新点一并删除，导致死亡点功能失效。
         // 裁剪必须作用于死亡点自身的维度存储：在下界死亡、复活回主世界时活动存储是主世界。
         // 非当前维度的存储为临时实例，需立即写入磁盘，否则裁剪结果丢失。
-        if (!AtlasClientConfigs.CONFIG.waypoint.keepDeathPoints) {
+        if (!AtlasClientConfigs.CONFIG.waypoint.keepHistoricalDeathPoints) {
             WaypointStore deathStore = deathStoreFor(death.dimension());
             deathStore.pruneDeathPoints();
             if (deathStore != waypointStore) {

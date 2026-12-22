@@ -3,23 +3,28 @@ package dev.dubhe.map.client.structure;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.dubhe.map.structure.StructureKind;
 import dev.dubhe.map.structure.StructureRecord;
+import dev.dubhe.map.structure.StructureStore;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /// 世界地图的结构侧栏，区域内输入只作用于侧栏。
 public final class StructurePanel {
     private final Consumer<StructureRecord> focus;
     private final BooleanSupplier active;
+    private final Supplier<ResourceKey<Level>> dimensionSupplier;
     private final List<Button> buttons = new ArrayList<>();
     private List<StructureRecord> results = List.of();
     private @Nullable StructureKind kind;
@@ -31,6 +36,7 @@ public final class StructurePanel {
     private int bottom;
     private int listBottom;
     private long revision = -1;
+    private @Nullable ResourceKey<Level> lastDimension;
     private Component message = Component.empty();
     private @Nullable Button filter;
     private @Nullable Button favorites;
@@ -39,8 +45,28 @@ public final class StructurePanel {
     private @Nullable Button favorite;
 
     public StructurePanel(Consumer<StructureRecord> focus, BooleanSupplier active) {
+        this(focus, active, () -> {
+            var level = Minecraft.getInstance().level;
+            return level == null ? null : level.dimension();
+        });
+    }
+
+    public StructurePanel(Consumer<StructureRecord> focus, BooleanSupplier active,
+            Supplier<ResourceKey<Level>> dimensionSupplier) {
         this.focus = focus;
         this.active = active;
+        this.dimensionSupplier = dimensionSupplier;
+    }
+
+    private @Nullable StructureStore store() {
+        ResourceKey<Level> dimension = this.dimensionSupplier.get();
+        return dimension == null ? null : ClientStructures.store(dimension.identifier().toString());
+    }
+
+    private boolean isCurrentDimension() {
+        var level = Minecraft.getInstance().level;
+        ResourceKey<Level> dimension = this.dimensionSupplier.get();
+        return level != null && level.dimension().equals(dimension);
     }
 
     public void init(int screenWidth, int screenHeight, Consumer<Button> add) {
@@ -58,7 +84,7 @@ public final class StructurePanel {
             this.refresh();
         });
         this.follow = this.button(add, ClientStructureSearch.text("follow"), 60, b -> {
-            var store = ClientStructures.current();
+            var store = this.store();
             if (store != null && this.kind != null) {
                 store.toggleFollowed(this.kind);
                 store.flush();
@@ -67,7 +93,7 @@ public final class StructurePanel {
         });
         Button known = this.button(add, ClientStructureSearch.text("search_known"), 82, b -> this.refresh());
         this.locate = this.button(add, ClientStructureSearch.text("search_nearest"), 82, b -> {
-            if (this.kind != null && ClientStructureSearch.search(this.kind, result -> {
+            if (this.isCurrentDimension() && this.kind != null && ClientStructureSearch.search(this.kind, result -> {
                 this.message = ClientStructureSearch.status(result.status());
                 this.refresh();
                 if (result.record() != null && this.open && this.active.getAsBoolean()) {
@@ -85,7 +111,7 @@ public final class StructurePanel {
         this.locate.setWidth(half);
         this.locate.setX(16 + half);
         this.favorite = this.button(add, ClientStructureSearch.text("favorite"), this.bottom - 21, b -> {
-            var store = ClientStructures.current();
+            var store = this.store();
             if (store != null && this.selected != null) {
                 store.toggleFavorite(this.selected);
                 store.flush();
@@ -136,17 +162,26 @@ public final class StructurePanel {
     }
 
     private void refresh() {
-        var store = ClientStructures.current();
+        var store = this.store();
         var player = Minecraft.getInstance().player;
-        this.results = store == null || player == null ? List.of()
-                : store.search(this.kind, this.favoritesOnly, player.getX(), player.getZ());
+        boolean sameDimension = this.isCurrentDimension();
+        double refX = sameDimension && player != null ? player.getX() : 0.0;
+        double refZ = sameDimension && player != null ? player.getZ() : 0.0;
+        this.results = store == null ? List.of()
+                : store.search(this.kind, this.favoritesOnly, refX, refZ);
         this.revision = store == null ? -1 : store.revision();
+        this.lastDimension = this.dimensionSupplier.get();
         this.offset = Math.min(this.offset, Math.max(0, this.results.size() - this.visibleRows()));
     }
 
     public void update() {
-        var store = ClientStructures.current();
-        if (store != null && store.revision() != this.revision) {
+        var store = this.store();
+        ResourceKey<Level> dimension = this.dimensionSupplier.get();
+        boolean dimensionChanged = dimension != null ? !dimension.equals(this.lastDimension) : this.lastDimension != null;
+        if (dimensionChanged || (store != null && store.revision() != this.revision)) {
+            if (dimensionChanged) {
+                this.selected = null;
+            }
             this.refresh();
         }
         this.buttons.forEach(b -> b.setVisible(this.open));
@@ -158,8 +193,9 @@ public final class StructurePanel {
         this.follow.active = this.kind != null && store != null;
         this.follow.setMessage(ClientStructureSearch.text(store != null && this.kind != null
                 && store.followed(this.kind) ? "unfollow" : "follow"));
-        this.locate.active = this.kind != null && ClientStructureSearch.allowed() && !ClientStructureSearch.busy();
-        this.locate.setTooltip(Tooltip.create(ClientStructureSearch.text(ClientStructureSearch.allowed()
+        boolean canLocate = this.isCurrentDimension() && ClientStructureSearch.allowed();
+        this.locate.active = this.kind != null && canLocate && !ClientStructureSearch.busy();
+        this.locate.setTooltip(Tooltip.create(ClientStructureSearch.text(canLocate
                 ? "locate_tip" : "status.disabled")));
         this.favorite.active = store != null && this.selected != null && store.get(this.selected) != null;
         this.favorite.setMessage(ClientStructureSearch.text(store != null && this.selected != null

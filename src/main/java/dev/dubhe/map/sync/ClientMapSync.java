@@ -12,6 +12,8 @@ import dev.dubhe.map.network.ChunkDeltaPayload;
 import dev.dubhe.map.network.ChunkDigestPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.slf4j.Logger;
@@ -63,17 +65,33 @@ public final class ClientMapSync {
         }
         ClientStructures.shareNext();
         Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null) {
+            return;
+        }
+        reportLocalDigestFor(minecraft.level.dimension());
+    }
+
+    /// 请求指定维度的地图摘要同步，供世界地图跨维度查看时拉取队友探索的地形。
+    public static void reportLocalDigestFor(ResourceKey<Level> targetDimension) {
+        if (!AtlasSession.synchronizedMode() || targetDimension == null) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
         ClientMapManager manager = AtlasClientMap.manager();
         if (manager == null || minecraft.player == null || minecraft.level == null) {
             return;
         }
-        String dimension = minecraft.level.dimension().identifier().toString();
+        String dimension = targetDimension.identifier().toString();
+        MapDimensionCache cache = manager.syncCache(dimension);
+        if (cache == null) {
+            return;
+        }
         Key key = new Key(minecraft.player.getUUID(), dimension);
         Session current = session;
         if (!current.working.add(key)) {
             return;
         }
-        MapDimensionCache.SyncSnapshot snapshot = manager.currentCache().snapshotForSync();
+        MapDimensionCache.SyncSnapshot snapshot = cache.snapshotForSync();
         current.worker.execute(() -> {
             try {
                 List<ChunkDigestPayload.Entry> entries = snapshot.readAll().stream()

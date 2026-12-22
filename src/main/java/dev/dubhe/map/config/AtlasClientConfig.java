@@ -19,6 +19,27 @@ public class AtlasClientConfig {
     public boolean structureNotifications = true;
 
     @CollapsibleObject
+    @Comment("Shared map settings for both the minimap and world map.")
+    public MapSettings map = new MapSettings();
+
+    public static class MapSettings {
+        @Comment("Map color scheme used by both the minimap and world map.")
+        public MapColorScheme colorScheme = MapColorScheme.VANILLA;
+
+        @Comment("Player indicator style on the minimap and world map. Changes apply immediately.")
+        public PlayerIndicatorType playerIndicator = PlayerIndicatorType.ANTIALIASED_DROPLET;
+
+        @Comment("Animate zoom changes on the minimap and world map. Disable to apply zoom immediately.")
+        public boolean smoothZoom = true;
+
+        @Comment("Show chunk boundaries on the minimap and world map.")
+        public boolean showChunkGrid = false;
+
+        @Comment("Highlight slime chunks on the minimap and world map.")
+        public boolean showSlimeChunks = false;
+    }
+
+    @CollapsibleObject
     @Comment("Minimap settings.")
     public Minimap minimap = new Minimap();
 
@@ -72,37 +93,19 @@ public class AtlasClientConfig {
         @Comment("Pause singleplayer while the world map is open. Multiplayer and open-to-LAN worlds keep running.")
         public boolean pauseGame = false;
 
-        @Comment("Animate world map zoom. Disable to apply each wheel step immediately without continued zooming.")
-        public boolean smoothZoom = true;
-
-        @Comment("Player indicator style on the world map. Changes apply immediately.")
-        public PlayerIndicatorType playerIndicator = PlayerIndicatorType.ANTIALIASED_DROPLET;
-
         @Comment("Corner used by the world map compass.")
         public CompassPosition compassPosition = CompassPosition.BOTTOM_RIGHT;
 
         @Comment("World map compass size in GUI-scaled pixels (32 ~ 192).")
         public double compassSize = 48.0;
-
-        @Comment("Show chunk boundaries on the world map.")
-        public boolean showChunkGrid = false;
-
-        @Comment("Highlight slime chunks on the world map.")
-        public boolean showSlimeChunks = false;
     }
 
     public static class Minimap {
-        @Comment("Player indicator style on the minimap. Changes apply immediately.")
-        public PlayerIndicatorType playerIndicator = PlayerIndicatorType.ANTIALIASED_DROPLET;
-
         @Comment("Whether the minimap HUD is enabled.")
         public boolean enabled = true;
 
         @Comment("Minimap outline shape.")
         public MinimapShape shape = MinimapShape.CIRCLE;
-
-        @Comment("Map color scheme used by both the minimap and world map.")
-        public MapColorScheme colorScheme = MapColorScheme.VANILLA;
 
         @Comment("Minimap screen size multiplier (0.5 ~ 4.0).")
         @BoundedDiscrete(min = 0.5, max = 4.0)
@@ -113,9 +116,6 @@ public class AtlasClientConfig {
         @BoundedDiscrete(min = 1.0, max = 4.0)
         @Slider(step = 0.05)
         public double zoom = 1.5;
-
-        @Comment("Animate minimap view zoom changes from keys, configuration, and cave transitions.")
-        public boolean smoothZoom = true;
 
         @Comment("Minimap screen corner.")
         public MinimapPosition position = MinimapPosition.TOP_RIGHT;
@@ -140,12 +140,6 @@ public class AtlasClientConfig {
 
         @Comment("Show the current in-game time below the minimap.")
         public boolean showTime = false;
-
-        @Comment("Show chunk boundaries on the minimap.")
-        public boolean showChunkGrid = false;
-
-        @Comment("Highlight slime chunks on the minimap.")
-        public boolean showSlimeChunks = false;
 
         @Comment("Adjust minimap brightness with local light level.")
         public boolean lightBrightness = false;
@@ -226,8 +220,14 @@ public class AtlasClientConfig {
         @Comment("Receive policy for waypoints shared by teammates.")
         public WaypointReceivePolicy receivePolicy = WaypointReceivePolicy.MANUAL_ACCEPT;
 
-        @Comment("Keep historical death waypoints.")
-        public boolean keepDeathPoints = true;
+        @Comment("Automatically record a death waypoint when you die.")
+        public boolean enableDeathPoints = true;
+
+        @Comment("Create newly recorded death waypoints in a hidden (disabled) state.")
+        public boolean deathPointsHiddenByDefault = false;
+
+        @Comment("Keep previous death waypoints when dying again. Disable to keep only the latest death point.")
+        public boolean keepHistoricalDeathPoints = true;
     }
 
     public static class Territory {

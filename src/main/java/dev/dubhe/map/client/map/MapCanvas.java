@@ -82,6 +82,7 @@ public final class MapCanvas {
     private long syncedCacheRevision = -1L;
     private boolean caveView;
     private boolean depthShading;
+    private String importedDimensionId;
 
     public void setCaveView(boolean caveView, boolean depthShading) {
         if (this.caveView == caveView && this.depthShading == depthShading) return;
@@ -92,6 +93,19 @@ public final class MapCanvas {
         this.drawnOverview = null;
         this.drawnOverviewRevision = -1L;
         this.discardOverviewRead();
+    }
+
+    public void setImportedDimension(String dimensionId) {
+        this.importedDimensionId = dimensionId;
+    }
+
+    private ImportedMapStore resolveImportedStore() {
+        if (this.caveView) {
+            return null;
+        }
+        return this.importedDimensionId == null
+                ? ClientCartography.currentStore()
+                : ClientCartography.store(this.importedDimensionId);
     }
 
     private record OverviewView(MapDimensionCache cache, int x, int z, int stride,
@@ -187,7 +201,7 @@ public final class MapCanvas {
             int stride, MapColorScheme scheme, boolean grid) {
         int x = Math.floorDiv(centerChunkX - CHUNKS_PER_SIDE * stride / 2, stride) * stride;
         int z = Math.floorDiv(centerChunkZ - CHUNKS_PER_SIDE * stride / 2, stride) * stride;
-        ImportedMapStore store = this.caveView ? null : ClientCartography.currentStore();
+        ImportedMapStore store = this.resolveImportedStore();
         this.requestedOverview = new OverviewView(cache, x, z, stride, scheme, store,
                 store == null ? -1L : store.revision(), grid, this.caveView, this.depthShading);
     }
@@ -203,7 +217,7 @@ public final class MapCanvas {
             this.setCenter(centerChunkX, centerChunkZ, null, scheme, width, height, zoom);
             return;
         }
-        ImportedMapStore nextStore = this.caveView ? null : ClientCartography.currentStore();
+        ImportedMapStore nextStore = this.resolveImportedStore();
         long nextImportedRevision = nextStore == null ? -1L : nextStore.revision();
         boolean sameContext = this.displayedCache == cache && this.colorScheme == scheme
                 && this.importedStore == nextStore && this.importedRevision == nextImportedRevision;
@@ -556,7 +570,7 @@ public final class MapCanvas {
         }
         int targetX = centerChunkX - CHUNKS_PER_SIDE / 2;
         int targetZ = centerChunkZ - CHUNKS_PER_SIDE / 2;
-        ImportedMapStore nextStore = this.caveView ? null : ClientCartography.currentStore();
+        ImportedMapStore nextStore = this.resolveImportedStore();
         if (nextStore != this.importedStore || (nextStore != null && nextStore.revision() != this.importedRevision)) {
             this.importedStore = nextStore;
             this.importedRevision = nextStore == null ? -1 : nextStore.revision();
