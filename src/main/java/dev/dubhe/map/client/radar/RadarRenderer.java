@@ -74,20 +74,7 @@ public final class RadarRenderer {
 
             @Override
             public boolean contains(double screenX, double screenY, double margin) {
-                double centerX = layout.x() + layout.size() / 2.0;
-                double centerY = layout.y() + layout.size() / 2.0;
-                if (circular) {
-                    double dx = screenX - centerX;
-                    double dy = screenY - centerY;
-                    return Math.hypot(dx, dy)
-                            <= layout.size() / 2.0 - MinimapLayout.CLIP_INSET - margin;
-                }
-                return screenX >= layout.x() + MinimapLayout.CLIP_INSET + margin
-                        && screenX <= layout.x() + layout.size()
-                                - MinimapLayout.CLIP_INSET - margin
-                        && screenY >= layout.y() + MinimapLayout.CLIP_INSET + margin
-                        && screenY <= layout.y() + layout.size()
-                                - MinimapLayout.CLIP_INSET - margin;
+                return layout.contains(screenX, screenY, circular, margin);
             }
 
             @Override

@@ -10,6 +10,25 @@ class ColorUtilTest {
     private static final int FALLBACK = 0xFF112233;
 
     @Test
+    void borderColorsExpandShortFormsAndMoveTrailingAlphaToArgb() {
+        Assertions.assertEquals(0xFFAABBCC, ColorUtil.parseRgba("#aBc", FALLBACK));
+        Assertions.assertEquals(0xDDAABBCC, ColorUtil.parseRgba("#aBcD", FALLBACK));
+        Assertions.assertEquals(0xFF0123FE, ColorUtil.parseRgba("#0123fe", FALLBACK));
+        Assertions.assertEquals(0x800123FE, ColorUtil.parseRgba(" #0123FE80 ", FALLBACK));
+        Assertions.assertEquals(0x00FFFFFF, ColorUtil.parseRgba("#fff0", FALLBACK));
+        Assertions.assertEquals(0xFFFFFFFF, ColorUtil.parseRgba("#ffffffff", FALLBACK));
+    }
+
+    @Test
+    void malformedBorderColorsFallBackWithoutThrowing() {
+        Assertions.assertEquals(FALLBACK, ColorUtil.parseRgba(null, FALLBACK));
+        for (String value : new String[] { "", "#", "#ab", "#12345", "#1234567", "#123456789",
+                "#abcz", "#-abc", "##fff" }) {
+            Assertions.assertEquals(FALLBACK, ColorUtil.parseRgba(value, FALLBACK), value);
+        }
+    }
+
+    @Test
     void parsesWithAndWithoutHashPrefix() {
         Assertions.assertEquals(0xFFAABBCC, ColorUtil.parseHex("#AABBCC", FALLBACK));
         Assertions.assertEquals(0xFFAABBCC, ColorUtil.parseHex("AABBCC", FALLBACK));

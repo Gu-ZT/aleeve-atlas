@@ -107,6 +107,16 @@ public class AtlasClientConfig {
         @Comment("Minimap outline shape.")
         public MinimapShape shape = MinimapShape.CIRCLE;
 
+        @Comment("Use a solid border, the vanilla advancements frame, or a fading map edge.")
+        public MinimapBorderStyle borderStyle = MinimapBorderStyle.VANILLA;
+
+        @Comment("Hex color for solid borders: #RGB, #RGBA, #RRGGBB or #RRGGBBAA. Alpha comes last.")
+        public String solidBorderColor = "#0f0f0f";
+
+        @Comment("Border or fade width in GUI pixels (0 ~ 32). Set to 0 to hide the border.")
+        @BoundedDiscrete(min = 0, max = MinimapBorderStyle.MAX_WIDTH)
+        public double borderWidth = MinimapBorderStyle.DEFAULT_WIDTH;
+
         @Comment("Minimap screen size multiplier (0.5 ~ 4.0).")
         @BoundedDiscrete(min = 0.5, max = 4.0)
         @Slider(step = 0.05)

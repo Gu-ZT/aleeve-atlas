@@ -34,13 +34,12 @@ public final class CompassRenderer {
         double centerX = layout.x() + layout.size() / 2.0;
         double centerY = layout.y() + layout.size() / 2.0;
         boolean circular = AtlasClientConfigs.CONFIG.minimap.shape == MinimapShape.CIRCLE;
-        double radius = Math.max(6.0,
-                layout.size() / 2.0 - MinimapLayout.CLIP_INSET - 8.0);
+        double radius = Math.max(6.0, layout.contentRadius() - 8.0);
         for (int index = 0; index < CARDINALS.length; index++) {
             String label = CARDINALS[index];
             double labelExtent = Math.max(minecraft.font.width(label) / 2.0,
                     minecraft.font.lineHeight / 2.0) + 2.0;
-            double[] point = minimapLabelPoint(centerX, centerY, layout.size(), index,
+            double[] point = minimapLabelPoint(centerX, centerY, layout.contentRadius() * 2.0, index,
                     rotationDegrees, circular, labelExtent, radius);
             graphics.text(minecraft.font, label,
                     (int) Math.round(point[0] - minecraft.font.width(label) / 2.0),
