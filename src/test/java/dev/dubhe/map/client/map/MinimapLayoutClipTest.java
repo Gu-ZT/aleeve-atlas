@@ -11,9 +11,9 @@ class MinimapLayoutClipTest {
     private final MinimapLayout layout = new MinimapLayout(10, 20, 100, 0.0, 0.0);
 
     @Test
-    void defaultBorderMatchesOriginalInnerAndOuterEdges() {
+    void defaultBorderUsesVanillaWithOriginalInnerAndOuterEdges() {
         var config = new AtlasClientConfig.Minimap();
-        Assertions.assertEquals(MinimapBorderStyle.SOLID, config.borderStyle);
+        Assertions.assertEquals(MinimapBorderStyle.VANILLA, config.borderStyle);
         Assertions.assertEquals(0xFF0F0F0F, ColorUtil.parseRgba(config.solidBorderColor, 0));
         Assertions.assertEquals(3.5, config.borderWidth);
         Assertions.assertEquals(46.0, layout.contentRadius());

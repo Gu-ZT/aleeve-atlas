@@ -108,7 +108,7 @@ public class AtlasClientConfig {
         public MinimapShape shape = MinimapShape.CIRCLE;
 
         @Comment("Use a solid border, the vanilla advancements frame, or a fading map edge.")
-        public MinimapBorderStyle borderStyle = MinimapBorderStyle.SOLID;
+        public MinimapBorderStyle borderStyle = MinimapBorderStyle.VANILLA;
 
         @Comment("Hex color for solid borders: #RGB, #RGBA, #RRGGBB or #RRGGBBAA. Alpha comes last.")
         public String solidBorderColor = "#0f0f0f";
