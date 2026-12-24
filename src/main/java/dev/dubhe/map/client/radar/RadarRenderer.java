@@ -64,12 +64,12 @@ public final class RadarRenderer {
         renderMarkers(graphics, config, minecraft, minecraft.level.dimension(), new MarkerProjection() {
             @Override
             public double screenX(Vec3 position) {
-                return layout.rotatedScreenPoint(position.x, position.z, rotationDegrees)[0];
+                return layout.rotatedScreenPoint(position.x, position.y, position.z, rotationDegrees)[0];
             }
 
             @Override
             public double screenY(Vec3 position) {
-                return layout.rotatedScreenPoint(position.x, position.z, rotationDegrees)[1];
+                return layout.rotatedScreenPoint(position.x, position.y, position.z, rotationDegrees)[1];
             }
 
             @Override
@@ -99,6 +99,14 @@ public final class RadarRenderer {
     public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
             float pixelsPerChunk, int viewWidth, int viewHeight) {
+        renderOnWorldMap(graphics, config, minecraft, viewedDimension, centerX, centerZ,
+                pixelsPerChunk, viewWidth, viewHeight, false);
+    }
+
+    public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
+            Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
+            float pixelsPerChunk, int viewWidth, int viewHeight, boolean isometric) {
+        double centerV = isometric ? dev.dubhe.map.iso.IsoProjection.v(64.0, centerZ) : centerZ;
         renderMarkers(graphics, config, minecraft, viewedDimension, new MarkerProjection() {
             @Override
             public double screenX(Vec3 position) {
@@ -107,6 +115,10 @@ public final class RadarRenderer {
 
             @Override
             public double screenY(Vec3 position) {
+                if (isometric) {
+                    double v = dev.dubhe.map.iso.IsoProjection.v(position.y, position.z);
+                    return viewHeight / 2.0 + (v - centerV) * pixelsPerChunk;
+                }
                 return viewHeight / 2.0 + (position.z - centerZ) * pixelsPerChunk;
             }
 

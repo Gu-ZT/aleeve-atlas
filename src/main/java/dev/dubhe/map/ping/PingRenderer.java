@@ -39,7 +39,7 @@ public final class PingRenderer {
                 continue;
             }
             double[] rotated = layout.rotatedScreenPoint(ping.position().x,
-                    ping.position().z, rotationDegrees);
+                    ping.position().y, ping.position().z, rotationDegrees);
             double screenX = rotated[0];
             double screenZ = rotated[1];
             if (!layout.contains(screenX, screenZ, circular)) {

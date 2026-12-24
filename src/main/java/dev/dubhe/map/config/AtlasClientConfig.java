@@ -23,7 +23,10 @@ public class AtlasClientConfig {
     public MapSettings map = new MapSettings();
 
     public static class MapSettings {
-        @Comment("Map color scheme used by both the minimap and world map.")
+        @Comment("Enable 2.5D isometric rendering for both the minimap and world map. Caves automatically use 2D, and the minimap locks north while in 2.5D.")
+        public boolean enable25D = true;
+
+        @Comment("Map color scheme used by 2D minimap and world map views (including caves). 2.5D uses vanilla texture colors.")
         public MapColorScheme colorScheme = MapColorScheme.VANILLA;
 
         @Comment("Player indicator style on the minimap and world map. Changes apply immediately.")

@@ -32,7 +32,7 @@ public final class WaypointRenderer {
         List<Waypoint> waypoints = ClientWaypoints.visibleWaypoints();
         for (Waypoint waypoint : waypoints) {
             double[] rotated = layout.rotatedScreenPoint(waypoint.pos().getX() + 0.5,
-                    waypoint.pos().getZ() + 0.5, rotationDegrees);
+                    waypoint.pos().getY() + 0.5, waypoint.pos().getZ() + 0.5, rotationDegrees);
             double screenX = rotated[0];
             double screenZ = rotated[1];
             if (layout.contains(screenX, screenZ, circular)) {

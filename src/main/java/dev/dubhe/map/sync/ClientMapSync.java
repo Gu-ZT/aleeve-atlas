@@ -76,6 +76,7 @@ public final class ClientMapSync {
         if (!AtlasSession.synchronizedMode() || targetDimension == null) {
             return;
         }
+        dev.dubhe.map.client.iso.ClientIsoSync.reportLocalDigestFor(targetDimension);
         Minecraft minecraft = Minecraft.getInstance();
         ClientMapManager manager = AtlasClientMap.manager();
         if (manager == null || minecraft.player == null || minecraft.level == null) {
@@ -238,10 +239,13 @@ public final class ClientMapSync {
             current.outgoing.poll();
             BUDGET.record(bytes);
         }
+        dev.dubhe.map.client.iso.ClientIsoSync.tick();
         ClientMapManager manager = AtlasClientMap.manager();
         if (manager == null) {
             return;
         }
+        Minecraft mc = Minecraft.getInstance();
+        String currentDim = mc.level == null ? "" : mc.level.dimension().identifier().toString();
         boolean changed = false;
         for (int i = 0; i < CHUNKS_PER_TICK; i++) {
             PendingWrite pending = current.writes.poll();
@@ -250,6 +254,10 @@ public final class ClientMapSync {
             }
             MapDimensionCache cache = manager.syncCache(pending.dimension());
             if (cache != null && merge(cache, pending.data())) {
+                if (pending.dimension().equals(currentDim) && mc.level != null) {
+                    manager.isoTiles().invalidateChunk(pending.data().chunkX(), pending.data().chunkZ(),
+                            mc.level.getMinY(), mc.level.getMaxY());
+                }
                 changed = true;
             }
         }
@@ -275,6 +283,7 @@ public final class ClientMapSync {
         previous.outgoing.clear();
         previous.writes.clear();
         BUDGET.reset();
+        dev.dubhe.map.client.iso.ClientIsoSync.clear();
     }
 
     private static int estimate(CustomPacketPayload packet) {
