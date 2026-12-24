@@ -28,6 +28,7 @@ import dev.dubhe.map.client.waypoint.WaypointListScreen;
 import dev.dubhe.map.client.waypoint.WaypointRenderer;
 import dev.dubhe.map.config.AtlasClientConfigs;
 import dev.dubhe.map.config.WaypointSendPolicy;
+import dev.dubhe.map.map.CaveMode;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
 import dev.dubhe.map.ping.ClientPings;
@@ -806,9 +807,17 @@ public final class WorldMapScreen extends Screen {
         return (alpha << 24) | (rgb & 0xFFFFFF);
     }
 
-    /// 当前世界地图是否以 2.5D 渲染（启用 2.5D 且非洞穴视图）。
+    /// 当前世界地图是否以 2.5D 渲染（启用 2.5D、非洞穴视图，且当前维度未处于带天花板维度的顶棚下方）。
     private boolean is25D() {
-        return AtlasClientConfigs.CONFIG.map.enable25D && !this.caveView;
+        if (!AtlasClientConfigs.CONFIG.map.enable25D || this.caveView) {
+            return false;
+        }
+        if (this.isCurrentDimension() && this.minecraft != null
+                && this.minecraft.level != null && this.minecraft.player != null
+                && CaveMode.isUnderDimensionCeiling(this.minecraft.level, this.minecraft.player.blockPosition())) {
+            return false;
+        }
+        return true;
     }
 
     private double mapToScreenY(double worldY, double worldZ) {

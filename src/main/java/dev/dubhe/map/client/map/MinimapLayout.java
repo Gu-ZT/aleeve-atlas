@@ -80,7 +80,7 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         var position = player.getPosition(minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false));
         ClientMapManager manager = AtlasClientMap.manager();
         boolean cave = manager != null && manager.displaySlice().cave();
-        boolean isometric = config.map.enable25D && !cave;
+        boolean isometric = manager != null ? manager.is25DActive() : config.map.enable25D && !cave;
         double zoom = VIEW_ZOOM.sample(MinimapZoom.target(config, cave), config.map.smoothZoom, now);
         return new MinimapLayout(box[0], box[1], box[2],
                 position.x, position.y, position.z, zoom, config.minimap.borderWidth, isometric);

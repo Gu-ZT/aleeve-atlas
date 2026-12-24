@@ -78,9 +78,14 @@ public final class ClientMapManager {
 
     public MapSlice displaySlice() { return this.displaySlice; }
 
-    /// 当前小地图是否处于 2.5D 渲染模式（开启 2.5D 且非洞穴模式）。
+    /// 当前地图是否处于 2.5D 渲染模式（开启 2.5D、非洞穴模式，且未位于下界等带天花板维度的顶棚下方）。
     public boolean is25DActive() {
-        return AtlasClientConfigs.CONFIG.map.enable25D && !this.displaySlice.cave();
+        if (!AtlasClientConfigs.CONFIG.map.enable25D || this.displaySlice.cave()) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft.level == null || minecraft.player == null
+                || !CaveMode.isUnderDimensionCeiling(minecraft.level, minecraft.player.blockPosition());
     }
 
     public IsoTileManager isoTiles() {
