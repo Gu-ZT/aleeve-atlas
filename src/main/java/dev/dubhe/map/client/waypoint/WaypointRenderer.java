@@ -29,6 +29,11 @@ public final class WaypointRenderer {
         if (player == null) {
             return;
         }
+        var rendering = dev.dubhe.map.config.AtlasClientConfigs.CONFIG.waypoint.rendering;
+        if (!rendering.showIcon) {
+            return;
+        }
+        float scale = WaypointWorldOverlay.markerScale(rendering);
         List<Waypoint> waypoints = ClientWaypoints.visibleWaypoints();
         for (Waypoint waypoint : waypoints) {
             double[] rotated = layout.rotatedScreenPoint(waypoint.pos().getX() + 0.5,
@@ -36,19 +41,19 @@ public final class WaypointRenderer {
             double screenX = rotated[0];
             double screenZ = rotated[1];
             if (layout.contains(screenX, screenZ, circular)) {
-                double[] fitted = layout.fitInside(screenX, screenZ, circular, 4.0, 0.0);
+                double[] fitted = layout.fitInside(screenX, screenZ, circular, 4.0 * scale, 0.0);
                 drawMarker(graphics, fitted[0], fitted[1], waypoint.colorArgb(),
-                        waypoint.icon());
+                        waypoint.icon(), scale);
                 continue;
             }
             drawEdgeMarker(graphics, layout, screenX, screenZ, circular,
-                    waypoint.colorArgb());
+                    waypoint.colorArgb(), scale);
         }
     }
 
     /// 小地图边缘标记：把超出范围的路径点钳制到最外圈，绘制小尺寸方向点。
     private static void drawEdgeMarker(GuiGraphicsExtractor graphics, MinimapLayout layout,
-            double screenX, double screenZ, boolean circular, int color) {
+            double screenX, double screenZ, boolean circular, int color, float scale) {
         double centerX = layout.x() + layout.size() / 2.0;
         double centerZ = layout.y() + layout.size() / 2.0;
         double dx = screenX - centerX;
@@ -57,9 +62,10 @@ public final class WaypointRenderer {
             return;
         }
         // 边缘标记使用指向目标的光滑三角箭头，中心内缩以避免超出地图边界。
-        double[] fitted = layout.fitInside(screenX, screenZ, circular, 6.0, 0.0);
+        double[] fitted = layout.fitInside(screenX, screenZ, circular, 6.0 * scale, 0.0);
         double angle = MapMarkerRenderer.directionAngle(dx, dz);
-        MapMarkerRenderer.drawArrow(graphics, fitted[0], fitted[1], 8, angle, color);
+        int arrowSize = Math.max(4, Math.round(8.0F * scale));
+        MapMarkerRenderer.drawArrow(graphics, fitted[0], fitted[1], arrowSize, angle, color);
     }
 
     /// 在世界地图上绘制路径点（屏幕坐标由调用方换算）。
@@ -71,7 +77,11 @@ public final class WaypointRenderer {
     /// 在世界地图上按图标类型绘制路径点。
     public static void renderOnWorldMap(GuiGraphicsExtractor graphics, double screenX, double screenZ,
             int color, String icon) {
-        drawMarker(graphics, screenX, screenZ, color, icon);
+        var rendering = dev.dubhe.map.config.AtlasClientConfigs.CONFIG.waypoint.rendering;
+        if (!rendering.showIcon) {
+            return;
+        }
+        drawMarker(graphics, screenX, screenZ, color, icon, WaypointWorldOverlay.markerScale(rendering));
     }
 
     /// 按图标类型绘制路径点标记。
@@ -79,22 +89,28 @@ public final class WaypointRenderer {
     /// 死亡点绘制叉形，其余绘制菱形，形状差异使两类路径点在缩小后仍可区分。
     static void drawMarker(GuiGraphicsExtractor graphics, double screenX, double screenZ, int color,
             String icon) {
+        drawMarker(graphics, screenX, screenZ, color, icon, 1.0F);
+    }
+
+    static void drawMarker(GuiGraphicsExtractor graphics, double screenX, double screenZ, int color,
+            String icon, float scale) {
+        int size = Math.max(3, Math.round(6.0F * scale));
         if (Waypoint.DEATH_ICON.equals(icon)) {
-            drawCross(graphics, screenX, screenZ, color);
+            drawCross(graphics, screenX, screenZ, color, size);
         } else {
-            drawDiamond(graphics, screenX, screenZ, color);
+            drawDiamond(graphics, screenX, screenZ, color, size);
         }
     }
 
     /// 死亡点标记：以光滑叉形与普通路径点的菱形区分。
     private static void drawCross(GuiGraphicsExtractor graphics, double screenX, double screenZ,
-            int color) {
-        MapMarkerRenderer.drawCross(graphics, screenX, screenZ, 6, color);
+            int color, int size) {
+        MapMarkerRenderer.drawCross(graphics, screenX, screenZ, size, color);
     }
 
     private static void drawDiamond(GuiGraphicsExtractor graphics, double screenX, double screenZ,
-            int color) {
-        MapMarkerRenderer.drawDiamond(graphics, screenX, screenZ, 6, color);
+            int color, int size) {
+        MapMarkerRenderer.drawDiamond(graphics, screenX, screenZ, size, color);
     }
 
     /// 圆形小地图形态判定工具。
