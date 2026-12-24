@@ -30,7 +30,7 @@ public final class IsoDimensionCache {
     private static final int REGION_SIZE = 1 << REGION_SHIFT;
     private static final int MAX_LOADED_REGIONS = 24;
     private static final int REGION_MAGIC = 0x4149534F; // "AISO"
-    private static final int REGION_FORMAT = 1;
+    private static final int REGION_FORMAT = 2;
 
     private final Path isoDir;
     private final Map<Long, IsoChunkShell> chunks = new HashMap<>();

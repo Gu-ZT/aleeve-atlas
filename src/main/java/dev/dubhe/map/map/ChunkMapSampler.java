@@ -27,7 +27,7 @@ public final class ChunkMapSampler {
 
     /// 忽略可替换的地面与附着植株（如草、高草、蕨、藤蔓、枯叶堆等），避免遮挡实际地表并产生虚假高度阴影。
     /// 流体与积雪虽在原版中也属于 replaceable，但不属于植株，必须保留。
-    static boolean isIgnoredReplaceablePlant(BlockState state) {
+    public static boolean isIgnoredReplaceablePlant(BlockState state) {
         if (state.isAir() || !state.getFluidState().isEmpty()) {
             return false;
         }

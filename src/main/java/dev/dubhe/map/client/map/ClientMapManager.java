@@ -268,12 +268,13 @@ public final class ClientMapManager {
         }
 
         // 2.5D 地表壳层捕获：无论本地当前是否开启 2.5D 渲染，地表探索始终采集 3D 壳层，
-        // 确保双端同步时 2D 与 2.5D 地图始终保持一致，且本地切换 2.5D 时立即可用。
+        // 覆盖客户端当前已加载的视距范围（上限 12 区块），确保远处建筑与树冠也能获得真实 3D 壳层。
         if (!caveMode) {
+            int isoRadius = Math.min(12, Math.max(radius, minecraft.options.getEffectiveRenderDistance()));
             int isoSampled = 0;
-            for (int ring = 0; ring <= radius && isoSampled < ISO_SAMPLES_PER_TICK; ring++) {
-                for (int dx = -ring; dx <= ring && isoSampled < ISO_SAMPLES_PER_TICK; dx++) {
-                    for (int dz = -ring; dz <= ring && isoSampled < ISO_SAMPLES_PER_TICK; dz++) {
+            for (int ring = 0; ring <= isoRadius && isoSampled < 6; ring++) {
+                for (int dx = -ring; dx <= ring && isoSampled < 6; dx++) {
+                    for (int dz = -ring; dz <= ring && isoSampled < 6; dz++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
                             continue;
                         }
