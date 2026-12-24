@@ -32,6 +32,7 @@ public final class MapDimensionCache {
     private static final int MAX_LOADED_REGIONS = 32;
 
     private final Path dimensionDir;
+    private final Object ioLock = new Object();
     private final Map<Long, ChunkMapData> chunks = new HashMap<>();
     private long revision;
     /// 访问顺序即 LRU 顺序。
@@ -158,10 +159,26 @@ public final class MapDimensionCache {
         return this.dimensionDir;
     }
 
-    public synchronized void flush() {
-        for (RegionFile region : this.loadedRegions.values()) {
-            if (region.dirty) {
-                region.save();
+    private record DirtyRegionSnapshot(Path path, Map<Long, ChunkMapData> entries) {
+    }
+
+    public void flush() {
+        List<DirtyRegionSnapshot> snapshots;
+        synchronized (this) {
+            snapshots = new ArrayList<>();
+            for (RegionFile region : this.loadedRegions.values()) {
+                if (region.dirty) {
+                    snapshots.add(new DirtyRegionSnapshot(region.path, Map.copyOf(region.entries)));
+                    region.dirty = false;
+                }
+            }
+        }
+        if (snapshots.isEmpty()) {
+            return;
+        }
+        synchronized (this.ioLock) {
+            for (DirtyRegionSnapshot snapshot : snapshots) {
+                RegionFile.writeSnapshot(snapshot.path(), snapshot.entries());
             }
         }
     }
@@ -260,25 +277,32 @@ public final class MapDimensionCache {
         }
 
         private void save() {
+            if (writeSnapshot(this.path, Map.copyOf(this.entries))) {
+                this.dirty = false;
+            }
+        }
+
+        private static boolean writeSnapshot(Path path, Map<Long, ChunkMapData> entries) {
             CompoundTag tag = new CompoundTag();
             CompoundTag chunksTag = new CompoundTag();
-            for (Map.Entry<Long, ChunkMapData> entry : this.entries.entrySet()) {
+            for (Map.Entry<Long, ChunkMapData> entry : entries.entrySet()) {
                 chunksTag.put(Long.toString(entry.getKey()), entry.getValue().save());
             }
             tag.put("chunks", chunksTag);
-            Path temporary = this.path.resolveSibling(this.path.getFileName() + ".tmp");
+            Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
             try {
-                Files.createDirectories(this.path.getParent());
+                Files.createDirectories(path.getParent());
                 NbtIo.writeCompressed(tag, temporary);
                 try {
-                    Files.move(temporary, this.path, StandardCopyOption.ATOMIC_MOVE,
+                    Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE,
                             StandardCopyOption.REPLACE_EXISTING);
                 } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temporary, this.path, StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
                 }
-                this.dirty = false;
+                return true;
             } catch (IOException e) {
-                LOGGER.warn("Failed to write map region {}", this.path, e);
+                LOGGER.warn("Failed to write map region {}", path, e);
+                return false;
             }
         }
     }

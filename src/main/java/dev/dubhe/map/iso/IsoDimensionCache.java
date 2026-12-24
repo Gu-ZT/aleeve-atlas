@@ -33,6 +33,7 @@ public final class IsoDimensionCache {
     private static final int REGION_FORMAT = 2;
 
     private final Path isoDir;
+    private final Object ioLock = new Object();
     private final Map<Long, IsoChunkShell> chunks = new HashMap<>();
     private final Map<Long, RegionFile> loadedRegions = new LinkedHashMap<>(16, 0.75F, true);
     private long revision;
@@ -81,10 +82,26 @@ public final class IsoDimensionCache {
                 .remove(chunkX & (REGION_SIZE - 1), chunkZ & (REGION_SIZE - 1));
     }
 
-    public synchronized void flush() {
-        for (RegionFile region : this.loadedRegions.values()) {
-            if (region.dirty) {
-                region.save();
+    private record DirtyRegionSnapshot(Path path, List<IsoChunkShell> entries) {
+    }
+
+    public void flush() {
+        List<DirtyRegionSnapshot> snapshots;
+        synchronized (this) {
+            snapshots = new ArrayList<>();
+            for (RegionFile region : this.loadedRegions.values()) {
+                if (region.dirty) {
+                    snapshots.add(new DirtyRegionSnapshot(region.path, List.copyOf(region.entries.values())));
+                    region.dirty = false;
+                }
+            }
+        }
+        if (snapshots.isEmpty()) {
+            return;
+        }
+        synchronized (this.ioLock) {
+            for (DirtyRegionSnapshot snapshot : snapshots) {
+                RegionFile.writeSnapshot(snapshot.path(), snapshot.entries());
             }
         }
     }
@@ -211,27 +228,34 @@ public final class IsoDimensionCache {
         }
 
         private void save() {
+            if (writeSnapshot(this.path, List.copyOf(this.entries.values()))) {
+                this.dirty = false;
+            }
+        }
+
+        private static boolean writeSnapshot(Path path, List<IsoChunkShell> shells) {
             try {
-                Files.createDirectories(this.path.getParent());
-                Path temp = this.path.resolveSibling(this.path.getFileName() + ".tmp");
+                Files.createDirectories(path.getParent());
+                Path temp = path.resolveSibling(path.getFileName() + ".tmp");
                 try (DataOutputStream out = new DataOutputStream(
-                        new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(temp))))) {
+                        new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(temp)), 16384))) {
                     out.writeInt(REGION_MAGIC);
                     out.writeInt(REGION_FORMAT);
-                    out.writeInt(this.entries.size());
-                    for (IsoChunkShell shell : this.entries.values()) {
+                    out.writeInt(shells.size());
+                    for (IsoChunkShell shell : shells) {
                         shell.writeTo(out);
                     }
                 }
                 try {
-                    Files.move(temp, this.path, StandardCopyOption.REPLACE_EXISTING,
+                    Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING,
                             StandardCopyOption.ATOMIC_MOVE);
                 } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temp, this.path, StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
                 }
-                this.dirty = false;
+                return true;
             } catch (IOException e) {
-                LOGGER.warn("Failed to save 2.5D region file {}", this.path, e);
+                LOGGER.warn("Failed to save 2.5D region file {}", path, e);
+                return false;
             }
         }
 

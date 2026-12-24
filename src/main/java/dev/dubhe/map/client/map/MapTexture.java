@@ -159,8 +159,8 @@ public final class MapTexture {
     /// 重绘阈值（像素）：中心偏移小于该值时不重绘。
     ///
     /// 每帧重绘整张纹理需要数万次像素写入与一次完整 GPU 上传，代价过高；
-    /// 取 1 像素可在保证纹理中心贴合玩家的同时避免每帧重绘。
-    private static final int RECENTER_THRESHOLD_PIXELS = 1;
+    /// 纹理尺寸（208px）为可见范围留出了旋转与平移余量，取 8 像素可在不露边的前提下将全量重绘频率降低 8 倍。
+    private static final int RECENTER_THRESHOLD_PIXELS = 8;
 
     /// 以玩家世界像素坐标为中心平移纹理；仅在偏移超过阈值时重绘。
     public void centerOn(double worldX, double worldZ) {
@@ -237,6 +237,10 @@ public final class MapTexture {
         int chunkPixelZ = data.chunkZ() * ChunkMapData.SIZE;
         int baseX = chunkPixelX - this.originPixelX;
         int baseZ = chunkPixelZ - this.originPixelZ;
+        if (baseX + ChunkMapData.SIZE <= 0 || baseX >= PIXELS
+                || baseZ + ChunkMapData.SIZE <= 0 || baseZ >= PIXELS) {
+            return;
+        }
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         int[] lighting = ChunkColorizer.lighting(data, this.colorScheme);
         for (int localZ = 0; localZ < ChunkMapData.SIZE; localZ++) {

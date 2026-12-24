@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
@@ -205,7 +206,7 @@ public final class IsoChunkShell {
                 ? Blocks.END_STONE.defaultBlockState()
                 : Blocks.STONE.defaultBlockState();
         List<BlockState> palette = new ArrayList<>();
-        Map<BlockState, Short> paletteMap = new HashMap<>();
+        Map<BlockState, Short> paletteMap = new IdentityHashMap<>();
         palette.add(airState);
         paletteMap.put(airState, (short) 0);
 
@@ -224,8 +225,13 @@ public final class IsoChunkShell {
                     for (int x = 0; x < 16; x++) {
                         int i = (y << 8) | (z << 4) | x;
                         BlockState st = sec.getBlockState(x, y, z);
+                        if (st.isAir()) {
+                            states[i] = airState;
+                            continue;
+                        }
                         if (dev.dubhe.map.map.ChunkMapSampler.isIgnoredReplaceablePlant(st)) {
-                            st = airState;
+                            states[i] = airState;
+                            continue;
                         }
                         states[i] = st;
                         opaque[i] = st.isSolidRender();
@@ -237,6 +243,8 @@ public final class IsoChunkShell {
         }
 
         short[][] encodedSections = new short[secCount][];
+        BlockState lastState = airState;
+        short lastId = 0;
         for (int s = 0; s < secCount; s++) {
             BlockState[] states = rawStates[s];
             if (states == null) {
@@ -255,11 +263,21 @@ public final class IsoChunkShell {
                         if (opaque[i] && isBuried(s, x, y, z, opaqueMasks)) {
                             st = hiddenState;
                         }
-                        short id = paletteMap.computeIfAbsent(st, key -> {
-                            int next = palette.size();
-                            palette.add(key);
-                            return (short) next;
-                        });
+                        short id;
+                        if (st == lastState) {
+                            id = lastId;
+                        } else {
+                            Short existing = paletteMap.get(st);
+                            if (existing != null) {
+                                id = existing;
+                            } else {
+                                id = (short) palette.size();
+                                palette.add(st);
+                                paletteMap.put(st, id);
+                            }
+                            lastState = st;
+                            lastId = id;
+                        }
                         indices[i] = id;
                         if (first < 0) {
                             first = id;
@@ -371,6 +389,7 @@ public final class IsoChunkShell {
 
         out.writeShort(this.sections.length);
         int paletteSize = this.blockPalette.size();
+        byte[] byteBuf = null;
         for (short[] sec : this.sections) {
             if (sec.length == 0) {
                 out.writeByte(0);
@@ -379,14 +398,22 @@ public final class IsoChunkShell {
                 out.writeShort(sec[0]);
             } else if (paletteSize <= 256) {
                 out.writeByte(2);
-                for (int i = 0; i < SECTION_BLOCKS; i++) {
-                    out.writeByte(sec[i] & 0xFF);
+                if (byteBuf == null) {
+                    byteBuf = new byte[SECTION_BLOCKS];
                 }
+                for (int i = 0; i < SECTION_BLOCKS; i++) {
+                    byteBuf[i] = (byte) sec[i];
+                }
+                out.write(byteBuf);
             } else {
                 out.writeByte(3);
+                byte[] shortBuf = new byte[SECTION_BLOCKS * 2];
                 for (int i = 0; i < SECTION_BLOCKS; i++) {
-                    out.writeShort(sec[i]);
+                    short v = sec[i];
+                    shortBuf[i << 1] = (byte) (v >>> 8);
+                    shortBuf[(i << 1) | 1] = (byte) v;
                 }
+                out.write(shortBuf);
             }
         }
 
