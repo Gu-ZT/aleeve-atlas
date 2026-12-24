@@ -74,4 +74,31 @@ class IsoMapTest {
         assertEquals(tempDir.resolve("iso_chunks"), cache.isoDir());
         assertTrue(cache.get(0, 0).isEmpty());
     }
+
+    @Test
+    void mapDimensionCacheConcurrentReadAndFlushDoesNotThrow(@TempDir Path tempDir) throws Exception {
+        dev.dubhe.map.map.MapDimensionCache cache = new dev.dubhe.map.map.MapDimensionCache(tempDir);
+        for (int rx = 0; rx < 4; rx++) {
+            cache.put(new dev.dubhe.map.map.ChunkMapData(rx * 32, 0));
+        }
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread reader = new Thread(() -> {
+            try {
+                for (int i = 0; i < 400; i++) {
+                    cache.get((i & 3) * 32, 0);
+                }
+            } catch (Throwable t) {
+                failure.compareAndSet(null, t);
+            }
+        });
+        reader.start();
+        for (int i = 0; i < 100; i++) {
+            cache.put(new dev.dubhe.map.map.ChunkMapData((i & 3) * 32, 1));
+            cache.flush();
+        }
+        reader.join(5000);
+        if (failure.get() != null) {
+            throw new AssertionError("Concurrent MapDimensionCache read/flush failed", failure.get());
+        }
+    }
 }
