@@ -35,8 +35,8 @@ import java.util.concurrent.Executors;
 /// 客户端 2.5D 壳层同步：向队友上报 3D 摘要、按需压缩回传缺失壳层、接收分片并触发瓦片重烘焙。
 public final class ClientIsoSync {
     private static final Logger LOGGER = LoggerFactory.getLogger("aleeve_atlas/isosync");
-    private static final int PACKETS_PER_TICK = 4;
     private static final long PART_TIMEOUT_MS = 60_000L;
+    private static final dev.dubhe.map.sync.SyncBudget BUDGET = new dev.dubhe.map.sync.SyncBudget();
     private static volatile Session session = new Session();
 
     private ClientIsoSync() {
@@ -194,19 +194,25 @@ public final class ClientIsoSync {
     }
 
     public static void tick() {
+        if (!AtlasSession.synchronizedMode()) {
+            return;
+        }
         Session current = session;
-        for (int i = 0; i < PACKETS_PER_TICK; i++) {
-            Outgoing next = current.outgoing.poll();
-            if (next == null) {
-                break;
-            }
+        BUDGET.beginTick();
+        Outgoing next;
+        while ((next = current.outgoing.peek()) != null) {
             if (next.completed != null) {
                 current.working.remove(next.completed);
+                current.outgoing.poll();
                 continue;
             }
-            if (next.packet != null && AtlasSession.synchronizedMode()) {
-                ClientPacketDistributor.sendToServer(next.packet);
+            int bytes = estimate(next.packet);
+            if (!BUDGET.canSend(bytes)) {
+                break;
             }
+            ClientPacketDistributor.sendToServer(next.packet);
+            current.outgoing.poll();
+            BUDGET.record(bytes);
         }
 
         ClientMapManager manager = AtlasClientMap.manager();
@@ -245,6 +251,17 @@ public final class ClientIsoSync {
         Session old = session;
         session = new Session();
         old.worker.shutdownNow();
+        BUDGET.reset();
+    }
+
+    private static int estimate(CustomPacketPayload packet) {
+        if (packet instanceof IsoSyncPayloads.IsoDigestPayload digest) {
+            return 320 + digest.entries().size() * 18;
+        }
+        if (packet instanceof IsoSyncPayloads.IsoDeltaPayload delta) {
+            return 320 + delta.data().length;
+        }
+        return 320;
     }
 
     private static void finish(Session current, Key key) {

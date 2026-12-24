@@ -267,8 +267,9 @@ public final class ClientMapManager {
             }
         }
 
-        // 2.5D 地表壳层捕获与瓦片更新（洞穴模式自动回退到 2D，不捕获 2.5D 洞穴）。
-        if (AtlasClientConfigs.CONFIG.map.enable25D && !caveMode) {
+        // 2.5D 地表壳层捕获：无论本地当前是否开启 2.5D 渲染，地表探索始终采集 3D 壳层，
+        // 确保双端同步时 2D 与 2.5D 地图始终保持一致，且本地切换 2.5D 时立即可用。
+        if (!caveMode) {
             int isoSampled = 0;
             for (int ring = 0; ring <= radius && isoSampled < ISO_SAMPLES_PER_TICK; ring++) {
                 for (int dx = -ring; dx <= ring && isoSampled < ISO_SAMPLES_PER_TICK; dx++) {
@@ -293,10 +294,12 @@ public final class ClientMapManager {
                     }
                 }
             }
-            this.isoTiles.updateMinimap(
-                    IsoProjection.u(minecraft.player.getX()),
-                    IsoProjection.v(minecraft.player.getY(), minecraft.player.getZ()),
-                    isoCache, cache, level);
+            if (AtlasClientConfigs.CONFIG.map.enable25D) {
+                this.isoTiles.updateMinimap(
+                        IsoProjection.u(minecraft.player.getX()),
+                        IsoProjection.v(minecraft.player.getY(), minecraft.player.getZ()),
+                        isoCache, cache, level);
+            }
         }
 
         // 合并本 tick 的像素改动，只上传一次纹理。
