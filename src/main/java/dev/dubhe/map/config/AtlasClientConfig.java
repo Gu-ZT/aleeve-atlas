@@ -223,6 +223,37 @@ public class AtlasClientConfig {
 
             @Comment("Miscellaneous entity dot color as a hex string.")
             public String miscColor = "#9B59B6";
+
+            @CollapsibleObject
+            @Comment("Per-category display overrides for players.")
+            public CategoryOverride players = new CategoryOverride();
+
+            @CollapsibleObject
+            @Comment("Per-category display overrides for hostile mobs.")
+            public CategoryOverride hostiles = new CategoryOverride();
+
+            @CollapsibleObject
+            @Comment("Per-category display overrides for friendly mobs.")
+            public CategoryOverride friendly = new CategoryOverride();
+
+            @CollapsibleObject
+            @Comment("Per-category display overrides for dropped items.")
+            public CategoryOverride items = new CategoryOverride();
+        }
+
+        public static class CategoryOverride {
+            @Comment("Display mode override for this entity category. INHERIT uses the general radar display mode.")
+            public RadarDisplayModeOverride displayMode = RadarDisplayModeOverride.INHERIT;
+
+            @Comment("Entity name display override for this category. INHERIT uses the general radar name display.")
+            public RadarNameDisplayOverride nameDisplay = RadarNameDisplayOverride.INHERIT;
+
+            @Comment("Radar dot shape override for this category. INHERIT uses the general radar dot shape.")
+            public RadarDotShapeOverride dotShape = RadarDotShapeOverride.INHERIT;
+
+            @Comment("Radar dot diameter override in GUI-scaled pixels (0 = inherit general setting, 2 ~ 12 = custom size).")
+            @BoundedDiscrete(min = 0, max = 12)
+            public int dotSize = 0;
         }
     }
 
@@ -241,6 +272,42 @@ public class AtlasClientConfig {
 
         @Comment("Keep previous death waypoints when dying again. Disable to keep only the latest death point.")
         public boolean keepHistoricalDeathPoints = true;
+
+        @CollapsibleObject
+        @Comment("Waypoint rendering settings for the 3D world overlay and maps.")
+        public Rendering rendering = new Rendering();
+
+        public static class Rendering {
+            @Comment("Render waypoints in the 3D world overlay.")
+            public boolean showInWorld = true;
+
+            @Comment("Render waypoint icons in the 3D world and on maps.")
+            public boolean showIcon = true;
+
+            @Comment("Waypoint label display mode: ALWAYS, LOOKING_AT (only when aimed at or hovered), or OFF.")
+            public WaypointLabelDisplay labelDisplay = WaypointLabelDisplay.ALWAYS;
+
+            @Comment("Show distance text when looking at a waypoint in the 3D world.")
+            public boolean showDistance = true;
+
+            @Comment("Hide in-world waypoints farther than this distance in blocks (0 = no global maximum).")
+            @BoundedDiscrete(min = 0, max = 10000)
+            public int maxRenderDistance = 0;
+
+            @Comment("Hide in-world waypoints closer than this distance in blocks (0 = never hide when close).")
+            @BoundedDiscrete(min = 0, max = 64)
+            public int minRenderDistance = 0;
+
+            @Comment("Waypoint icon and label scale multiplier (0.5 ~ 2.0).")
+            @BoundedDiscrete(min = 0.5, max = 2.0)
+            @Slider(step = 0.05)
+            public double scale = 1.0;
+
+            @Comment("In-world waypoint opacity (0.1 ~ 1.0).")
+            @BoundedDiscrete(min = 0.1, max = 1.0)
+            @Slider(step = 0.05)
+            public double opacity = 0.75;
+        }
     }
 
     public static class Territory {

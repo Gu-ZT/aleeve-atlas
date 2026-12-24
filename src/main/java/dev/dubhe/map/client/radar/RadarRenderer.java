@@ -137,16 +137,11 @@ public final class RadarRenderer {
         if (level == null || player == null || targetDimension == null) {
             return;
         }
-        if (config.radar.displayMode == RadarDisplayMode.OFF) {
+        if (!RadarStyle.anyCategoryActive(config.radar)) {
             return;
         }
         boolean sameDimension = targetDimension.equals(level.dimension());
-        RadarDisplayMode mode = config.radar.displayMode;
-        boolean showIcons = mode == RadarDisplayMode.ICON;
         boolean playerListDown = playerListHeld(minecraft);
-        boolean expandAllIcons = showIcons || mode == RadarDisplayMode.HYBRID && playerListDown;
-        boolean showNames = config.radar.nameDisplay.visible(playerListDown);
-        int dotSize = ConfigBounds.clamp(config.radar.dotSize, 2, 12);
         Set<Long> itemDots = new HashSet<>();
         int maxDistance = AtlasSession.maxRadarDistance();
         double maxDistanceSq = (double) maxDistance * maxDistance;
@@ -172,6 +167,17 @@ public final class RadarRenderer {
                     || !RadarStyle.visible(config.radar.categories, category)) {
                 continue;
             }
+            RadarStyle.ResolvedCategory resolved = RadarStyle.resolve(config.radar, category);
+            RadarDisplayMode mode = resolved.displayMode();
+            if (mode == RadarDisplayMode.OFF) {
+                continue;
+            }
+            boolean expandAllIcons = mode == RadarDisplayMode.ICON
+                    || (mode == RadarDisplayMode.HYBRID && playerListDown);
+            boolean showNames = resolved.nameDisplay().visible(playerListDown);
+            int dotSize = resolved.dotSize();
+            RadarDotShape dotShape = resolved.dotShape();
+
             float opacity = 1.0F;
             if (category == RadarCategory.PLAYER && !RadarStyle.isTeammate(entity)) {
                 if (sameDimension) {
@@ -221,9 +227,9 @@ public final class RadarRenderer {
                     continue;
                 }
                 if (category == RadarCategory.PLAYER && RadarStyle.isTeammate(entity)) {
-                    drawTeamOutline(graphics, screenX, screenY, entity, config.radar.dotShape, dotSize);
+                    drawTeamOutline(graphics, screenX, screenY, entity, dotShape, dotSize);
                 }
-                drawDot(graphics, screenX, screenY, dotSize, color, config.radar.dotShape);
+                drawDot(graphics, screenX, screenY, dotSize, color, dotShape);
             }
             if (showNames) {
                 drawName(graphics, minecraft, projection, entity, screenX, screenY, margin, opacity,

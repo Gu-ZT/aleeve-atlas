@@ -488,7 +488,7 @@ public final class WorldMapScreen extends Screen {
             graphics.pose().popMatrix();
         }
         this.drawTerritoryTooltip(graphics, logicalMouseX, logicalMouseY, mouseX, mouseY);
-        this.drawWaypointLabels(graphics);
+        this.drawWaypointLabels(graphics, mouseX, mouseY);
         CompassRenderer.renderOnWorldMap(graphics);
         this.drawTerritoryLabels(graphics);
         this.drawLocationInfo(graphics, logicalMouseX, logicalMouseY);
@@ -941,11 +941,17 @@ public final class WorldMapScreen extends Screen {
         return nearest;
     }
 
-    private void drawWaypointLabels(GuiGraphicsExtractor graphics) {
+    private void drawWaypointLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) {
             return;
         }
+        var rendering = AtlasClientConfigs.CONFIG.waypoint.rendering;
+        if (rendering.labelDisplay == dev.dubhe.map.config.WaypointLabelDisplay.OFF) {
+            return;
+        }
+        float scale = dev.dubhe.map.client.waypoint.WaypointWorldOverlay.markerScale(rendering);
+        double hoverRadiusSq = 14.0 * 14.0 * Math.max(1.0, scale * scale);
         for (var waypoint : ClientWaypoints.waypointsFor(this.viewedDimension)) {
             double logicalX = width / 2.0
                     + (waypoint.pos().getX() + 0.5 - this.centerX) * this.pixelsPerChunk;
@@ -955,14 +961,25 @@ public final class WorldMapScreen extends Screen {
             if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) {
                 continue;
             }
+            double dx = mouseX - screenX;
+            double dy = mouseY - screenY;
+            boolean hovered = dx * dx + dy * dy <= hoverRadiusSq;
+            if (!rendering.labelDisplay.visible(hovered)) {
+                continue;
+            }
             Component name = waypoint.displayName();
             int textWidth = minecraft.font.width(name);
-            int labelX = (int) Math.round(screenX) - textWidth / 2;
-            int labelY = (int) Math.round(screenY) + 7;
-            if (labelY + 10 <= height) {
-                graphics.fill(labelX - 2, labelY - 1, labelX + textWidth + 2, labelY + 10,
-                        0x80000000);
-                graphics.text(minecraft.font, name, labelX, labelY, 0xFFFFFFFF, true);
+            double labelTop = screenY + Math.round(7.0F * scale);
+            if (labelTop + 10.0 * scale <= height) {
+                graphics.pose().pushMatrix();
+                graphics.pose().translate((float) screenX, (float) labelTop);
+                if (scale != 1.0F) {
+                    graphics.pose().scale(scale, scale);
+                }
+                int labelX = -textWidth / 2;
+                graphics.fill(labelX - 2, -1, labelX + textWidth + 2, 10, 0x80000000);
+                graphics.text(minecraft.font, name, labelX, 0, 0xFFFFFFFF, true);
+                graphics.pose().popMatrix();
             }
         }
     }
