@@ -50,6 +50,38 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRec
                 layout, uv, brightness, circular, style, color);
     }
 
+    /// 2.5D 模式小地图绘制状态：强制固定北向（旋转角为 0），复用同一套圆/方遮罩与边框管线。
+    static MinimapRenderState createIso(GuiGraphicsExtractor graphics,
+            dev.dubhe.map.client.iso.IsoMinimapTexture texture, MinimapLayout layout,
+            AtlasClientConfig.Minimap config, boolean circular, float brightness) {
+        var textures = Minecraft.getInstance().getTextureManager();
+        var map = textures.getTexture(texture.textureId());
+        var frame = config.borderStyle == MinimapBorderStyle.VANILLA ? textures.getTexture(WINDOW) : map;
+        var setup = TextureSetup.doubleTexture(map.textureView(), map.sampler(), frame.textureView(),
+                RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+        var pose = new Matrix3x2f(graphics.pose());
+        var scissor = graphics.peekScissorStack();
+        var bounds = new ScreenRectangle(layout.x(), layout.y(), layout.size(), layout.size())
+                .transformMaxBounds(pose);
+        double centerU = dev.dubhe.map.iso.IsoProjection.u(layout.centerWorldX());
+        double centerV = dev.dubhe.map.iso.IsoProjection.v(layout.centerWorldY(), layout.centerWorldZ());
+        double coveredPixels = layout.coveredBlocks() * dev.dubhe.map.iso.IsoProjection.PIXELS_PER_UNIT;
+        var uv = new Matrix3x2f()
+                .translation((float) (texture.uvCenterX(centerU) / dev.dubhe.map.client.iso.IsoMinimapTexture.PIXELS),
+                        (float) (texture.uvCenterY(centerV) / dev.dubhe.map.client.iso.IsoMinimapTexture.PIXELS))
+                .scale((float) (coveredPixels / (2.0 * dev.dubhe.map.client.iso.IsoMinimapTexture.PIXELS)));
+        int style = switch (config.borderStyle) {
+            case SOLID -> 0;
+            case VANILLA -> 1;
+            case FADE -> 2;
+        };
+        int color = config.borderStyle == MinimapBorderStyle.SOLID
+                ? ColorUtil.parseRgba(config.solidBorderColor, MinimapBorderStyle.DEFAULT_COLOR)
+                : MinimapBorderStyle.DEFAULT_COLOR;
+        return new MinimapRenderState(setup, pose, scissor, scissor == null ? bounds : scissor.intersection(bounds),
+                layout, uv, brightness, circular, style, color);
+    }
+
     /// 将面板上的 [-1, 1] 坐标变换到地图纹理，保留玩家位置和缩放的小数部分。
     static Matrix3x2f terrainUv(double centerX, double centerZ, double coveredBlocks, float rotationDegrees) {
         return new Matrix3x2f()

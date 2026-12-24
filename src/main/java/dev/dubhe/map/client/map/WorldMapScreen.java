@@ -424,55 +424,61 @@ public final class WorldMapScreen extends Screen {
             graphics.pose().translate(-viewWidth / 2.0F, -viewHeight / 2.0F);
         }
 
-        if (!this.caveView) dev.dubhe.map.client.cartography.ImportedMapRenderer.draw(graphics,
-                this.centerX, this.centerZ, this.pixelsPerChunk, viewWidth, viewHeight,
-                this.viewedDimension.identifier().toString());
-        if (this.canvas.ready()) {
-            int canvasOriginPixelX = this.canvas.originChunkX() * ChunkMapData.SIZE;
-            int canvasOriginPixelZ = this.canvas.originChunkZ() * ChunkMapData.SIZE;
-            // 视口左上角对应的世界坐标：屏幕像素 / 每区块像素 = 世界方块偏移。
-            double topLeftWorldX = this.centerX - (double) viewWidth / 2.0 / this.pixelsPerChunk;
-            double topLeftWorldZ = this.centerZ - (double) viewHeight / 2.0 / this.pixelsPerChunk;
+        if (this.is25D()) {
+            this.drawIsoTerrain(graphics, viewWidth, viewHeight);
+        } else {
+            if (!this.caveView) dev.dubhe.map.client.cartography.ImportedMapRenderer.draw(graphics,
+                    this.centerX, this.centerZ, this.pixelsPerChunk, viewWidth, viewHeight,
+                    this.viewedDimension.identifier().toString());
+            if (this.canvas.ready()) {
+                int canvasOriginPixelX = this.canvas.originChunkX() * ChunkMapData.SIZE;
+                int canvasOriginPixelZ = this.canvas.originChunkZ() * ChunkMapData.SIZE;
+                // 视口左上角对应的世界坐标：屏幕像素 / 每区块像素 = 世界方块偏移。
+                double topLeftWorldX = this.centerX - (double) viewWidth / 2.0 / this.pixelsPerChunk;
+                double topLeftWorldZ = this.centerZ - (double) viewHeight / 2.0 / this.pixelsPerChunk;
 
-            // 画布在世界坐标中的覆盖范围，与视口求交，避免采样越界导致画面拉伸。
-            double canvasLeft = canvasOriginPixelX;
-            double canvasTop = canvasOriginPixelZ;
-            int stride = this.canvas.blocksPerPixel();
-            double canvasRight = canvasOriginPixelX + this.canvas.worldSize();
-            double canvasBottom = canvasOriginPixelZ + this.canvas.worldSize();
-            double visibleLeft = Math.max(topLeftWorldX, canvasLeft);
-            double visibleTop = Math.max(topLeftWorldZ, canvasTop);
-            double visibleRight = Math.min(topLeftWorldX + (double) viewWidth / this.pixelsPerChunk,
-                    canvasRight);
-            double visibleBottom = Math.min(topLeftWorldZ + (double) viewHeight / this.pixelsPerChunk,
-                    canvasBottom);
-            if (visibleRight > visibleLeft && visibleBottom > visibleTop) {
-                int u = (int) Math.floor((visibleLeft - canvasLeft) / stride);
-                int v = (int) Math.floor((visibleTop - canvasTop) / stride);
-                int rightPixel = (int) Math.ceil((visibleRight - canvasLeft) / stride);
-                int bottomPixel = (int) Math.ceil((visibleBottom - canvasTop) / stride);
-                int pixelWidth = rightPixel - u;
-                int pixelHeight = bottomPixel - v;
-                double screenX = viewWidth / 2.0
-                        + (canvasLeft + u * stride - this.centerX) * this.pixelsPerChunk;
-                double screenY = viewHeight / 2.0
-                        + (canvasTop + v * stride - this.centerZ) * this.pixelsPerChunk;
-                graphics.pose().pushMatrix();
-                graphics.pose().translate((float) screenX, (float) screenY);
-                graphics.pose().scale(this.pixelsPerChunk * stride, this.pixelsPerChunk * stride);
-                graphics.blit(GuiPipeline.TEXTURED, this.canvas.textureId(), 0, 0,
-                        u, v, pixelWidth, pixelHeight, pixelWidth, pixelHeight,
-                        MapCanvas.PIXELS, MapCanvas.PIXELS);
-                graphics.pose().popMatrix();
+                // 画布在世界坐标中的覆盖范围，与视口求交，避免采样越界导致画面拉伸。
+                double canvasLeft = canvasOriginPixelX;
+                double canvasTop = canvasOriginPixelZ;
+                int stride = this.canvas.blocksPerPixel();
+                double canvasRight = canvasOriginPixelX + this.canvas.worldSize();
+                double canvasBottom = canvasOriginPixelZ + this.canvas.worldSize();
+                double visibleLeft = Math.max(topLeftWorldX, canvasLeft);
+                double visibleTop = Math.max(topLeftWorldZ, canvasTop);
+                double visibleRight = Math.min(topLeftWorldX + (double) viewWidth / this.pixelsPerChunk,
+                        canvasRight);
+                double visibleBottom = Math.min(topLeftWorldZ + (double) viewHeight / this.pixelsPerChunk,
+                        canvasBottom);
+                if (visibleRight > visibleLeft && visibleBottom > visibleTop) {
+                    int u = (int) Math.floor((visibleLeft - canvasLeft) / stride);
+                    int v = (int) Math.floor((visibleTop - canvasTop) / stride);
+                    int rightPixel = (int) Math.ceil((visibleRight - canvasLeft) / stride);
+                    int bottomPixel = (int) Math.ceil((visibleBottom - canvasTop) / stride);
+                    int pixelWidth = rightPixel - u;
+                    int pixelHeight = bottomPixel - v;
+                    double screenX = viewWidth / 2.0
+                            + (canvasLeft + u * stride - this.centerX) * this.pixelsPerChunk;
+                    double screenY = viewHeight / 2.0
+                            + (canvasTop + v * stride - this.centerZ) * this.pixelsPerChunk;
+                    graphics.pose().pushMatrix();
+                    graphics.pose().translate((float) screenX, (float) screenY);
+                    graphics.pose().scale(this.pixelsPerChunk * stride, this.pixelsPerChunk * stride);
+                    graphics.blit(GuiPipeline.TEXTURED, this.canvas.textureId(), 0, 0,
+                            u, v, pixelWidth, pixelHeight, pixelWidth, pixelHeight,
+                            MapCanvas.PIXELS, MapCanvas.PIXELS);
+                    graphics.pose().popMatrix();
+                }
             }
         }
 
-        this.drawTerritories(graphics, logicalMouseX, logicalMouseY);
-        ChunkOverlayRenderer.renderOnWorldMap(graphics, AtlasClientConfigs.CONFIG,
-                this.viewedDimension, this.centerX, this.centerZ, this.pixelsPerChunk, width, height);
+        if (!this.is25D()) {
+            this.drawTerritories(graphics, logicalMouseX, logicalMouseY);
+            ChunkOverlayRenderer.renderOnWorldMap(graphics, AtlasClientConfigs.CONFIG,
+                    this.viewedDimension, this.centerX, this.centerZ, this.pixelsPerChunk, width, height);
+        }
         RadarRenderer.renderOnWorldMap(graphics, AtlasClientConfigs.CONFIG,
                 Minecraft.getInstance(), this.viewedDimension,
-                this.centerX, this.centerZ, this.pixelsPerChunk, width, height);
+                this.centerX, this.centerZ, this.pixelsPerChunk, width, height, this.is25D());
         this.drawStructures(graphics, logicalMouseX, logicalMouseY);
         this.drawWaypoints(graphics);
         this.drawPings(graphics);
@@ -800,6 +806,72 @@ public final class WorldMapScreen extends Screen {
         return (alpha << 24) | (rgb & 0xFFFFFF);
     }
 
+    /// 当前世界地图是否以 2.5D 渲染（启用 2.5D 且非洞穴视图）。
+    private boolean is25D() {
+        return AtlasClientConfigs.CONFIG.map.enable25D && !this.caveView;
+    }
+
+    private double mapToScreenY(double worldY, double worldZ) {
+        if (this.is25D()) {
+            double centerV = dev.dubhe.map.iso.IsoProjection.v(64.0, this.centerZ);
+            double v = dev.dubhe.map.iso.IsoProjection.v(worldY, worldZ);
+            return this.height / 2.0 + (v - centerV) * this.pixelsPerChunk;
+        }
+        return this.height / 2.0 + (worldZ - this.centerZ) * this.pixelsPerChunk;
+    }
+
+    private void drawIsoTerrain(GuiGraphicsExtractor graphics, int viewWidth, int viewHeight) {
+        ClientMapManager manager = AtlasClientMap.manager();
+        Minecraft minecraft = Minecraft.getInstance();
+        if (manager == null || minecraft.level == null) {
+            return;
+        }
+        var isoTiles = manager.isoTiles();
+        String dimKey = dev.dubhe.map.storage.ServerKey.resolveMapCache(minecraft)
+                + "/" + this.viewedDimension.identifier();
+        isoTiles.switchDimension(dimKey);
+        isoTiles.drainCompleted();
+
+        double centerU = this.centerX;
+        double centerV = dev.dubhe.map.iso.IsoProjection.v(64.0, this.centerZ);
+        double halfU = viewWidth / (2.0 * this.pixelsPerChunk);
+        double halfV = viewHeight / (2.0 * this.pixelsPerChunk);
+        double minU = centerU - halfU;
+        double maxU = centerU + halfU;
+        double minV = centerV - halfV;
+        double maxV = centerV + halfV;
+
+        var isoCache = manager.isoCacheFor(this.viewedDimension);
+        isoTiles.requestArea(minU, minV, maxU, maxV, isoCache, this.cache,
+                this.isCurrentDimension() ? minecraft.level : null);
+
+        int minTU = dev.dubhe.map.iso.IsoProjection.tileU(minU);
+        int maxTU = dev.dubhe.map.iso.IsoProjection.tileU(maxU);
+        int minTV = dev.dubhe.map.iso.IsoProjection.tileV(minV);
+        int maxTV = dev.dubhe.map.iso.IsoProjection.tileV(maxV);
+        int tileUnits = dev.dubhe.map.iso.IsoProjection.TILE_UNITS;
+        int tilePixels = dev.dubhe.map.iso.IsoProjection.TILE_PIXELS;
+        float scale = this.pixelsPerChunk / dev.dubhe.map.iso.IsoProjection.PIXELS_PER_UNIT;
+
+        for (int tv = minTV; tv <= maxTV; tv++) {
+            for (int tu = minTU; tu <= maxTU; tu++) {
+                Identifier tex = isoTiles.gpuTexture(tu, tv);
+                if (tex == null) {
+                    continue;
+                }
+                double screenX = viewWidth / 2.0 + (tu * (double) tileUnits - centerU) * this.pixelsPerChunk;
+                double screenY = viewHeight / 2.0 + (tv * (double) tileUnits - centerV) * this.pixelsPerChunk;
+                graphics.pose().pushMatrix();
+                graphics.pose().translate((float) screenX, (float) screenY);
+                graphics.pose().scale(scale, scale);
+                graphics.blit(GuiPipeline.TEXTURED, tex, 0, 0,
+                        0, 0, tilePixels, tilePixels, tilePixels, tilePixels,
+                        tilePixels, tilePixels);
+                graphics.pose().popMatrix();
+            }
+        }
+    }
+
     /// 世界地图上的路径点标记。
     private void drawWaypoints(GuiGraphicsExtractor graphics) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -809,8 +881,7 @@ public final class WorldMapScreen extends Screen {
         for (var waypoint : ClientWaypoints.waypointsFor(this.viewedDimension)) {
             double screenX = width / 2.0
                     + (waypoint.pos().getX() + 0.5 - this.centerX) * this.pixelsPerChunk;
-            double screenY = height / 2.0
-                    + (waypoint.pos().getZ() + 0.5 - this.centerZ) * this.pixelsPerChunk;
+            double screenY = this.mapToScreenY(waypoint.pos().getY() + 0.5, waypoint.pos().getZ() + 0.5);
             if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) {
                 continue;
             }
@@ -828,7 +899,7 @@ public final class WorldMapScreen extends Screen {
         double closest = 49;
         for (StructureRecord record : store.all()) {
             double x = this.width / 2d + (record.position().getX() + 0.5 - this.centerX) * this.pixelsPerChunk;
-            double y = this.height / 2d + (record.position().getZ() + 0.5 - this.centerZ) * this.pixelsPerChunk;
+            double y = this.mapToScreenY(record.position().getY() + 0.5, record.position().getZ() + 0.5);
             if (x < -12 || y < -12 || x > this.width + 12 || y > this.height + 12) {
                 continue;
             }
@@ -860,7 +931,7 @@ public final class WorldMapScreen extends Screen {
         double distance = 49;
         for (StructureRecord record : store.all()) {
             double x = this.width / 2d + (record.position().getX() + 0.5 - this.centerX) * this.pixelsPerChunk;
-            double y = this.height / 2d + (record.position().getZ() + 0.5 - this.centerZ) * this.pixelsPerChunk;
+            double y = this.mapToScreenY(record.position().getY() + 0.5, record.position().getZ() + 0.5);
             double squared = (x - mouseX) * (x - mouseX) + (y - mouseY) * (y - mouseY);
             if (squared < distance) {
                 distance = squared;
@@ -878,8 +949,7 @@ public final class WorldMapScreen extends Screen {
         for (var waypoint : ClientWaypoints.waypointsFor(this.viewedDimension)) {
             double logicalX = width / 2.0
                     + (waypoint.pos().getX() + 0.5 - this.centerX) * this.pixelsPerChunk;
-            double logicalY = height / 2.0
-                    + (waypoint.pos().getZ() + 0.5 - this.centerZ) * this.pixelsPerChunk;
+            double logicalY = this.mapToScreenY(waypoint.pos().getY() + 0.5, waypoint.pos().getZ() + 0.5);
             double screenX = this.mapAnimationX(logicalX);
             double screenY = this.mapAnimationY(logicalY);
             if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) {
@@ -913,7 +983,7 @@ public final class WorldMapScreen extends Screen {
                 continue;
             }
             double screenX = width / 2.0 + (ping.position().x - this.centerX) * this.pixelsPerChunk;
-            double screenY = height / 2.0 + (ping.position().z - this.centerZ) * this.pixelsPerChunk;
+            double screenY = this.mapToScreenY(ping.position().y, ping.position().z);
             if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) {
                 continue;
             }
@@ -926,8 +996,21 @@ public final class WorldMapScreen extends Screen {
         return this.centerX + (screenX - width / 2.0) / this.pixelsPerChunk;
     }
 
-    /// 屏幕坐标 → 世界坐标（Z 轴）。
+    /// 屏幕坐标 → 世界坐标（Z 轴；2.5D 模式下优先通过瓦片表面查表反推真实地表 Z）。
     private double screenToWorldZ(double screenY) {
+        if (this.is25D()) {
+            double centerV = dev.dubhe.map.iso.IsoProjection.v(64.0, this.centerZ);
+            double v = centerV + (screenY - height / 2.0) / this.pixelsPerChunk;
+            ClientMapManager manager = AtlasClientMap.manager();
+            if (manager != null) {
+                double u = this.screenToWorldX(this.lastMouseX);
+                var hit = manager.isoTiles().pickSurface(u, v);
+                if (hit != null) {
+                    return hit.blockZ() + 0.5;
+                }
+            }
+            return dev.dubhe.map.iso.IsoProjection.zAt(v, 64.0);
+        }
         return this.centerZ + (screenY - height / 2.0) / this.pixelsPerChunk;
     }
 
@@ -943,7 +1026,7 @@ public final class WorldMapScreen extends Screen {
             return;
         }
         double screenX = width / 2.0 + (minecraft.player.getX() - this.centerX) * this.pixelsPerChunk;
-        double screenY = height / 2.0 + (minecraft.player.getZ() - this.centerZ) * this.pixelsPerChunk;
+        double screenY = this.mapToScreenY(minecraft.player.getY(), minecraft.player.getZ());
         if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) {
             return;
         }
@@ -1378,7 +1461,8 @@ public final class WorldMapScreen extends Screen {
             this.zoom.clearAnchor();
             // 事件携带的是从按下点起的总位移，因此用相邻事件差得到帧增量。
             this.centerX -= (event.x() - this.lastMouseX) / this.pixelsPerChunk;
-            this.centerZ -= (event.y() - this.lastMouseY) / this.pixelsPerChunk;
+            double dy = (event.y() - this.lastMouseY) / this.pixelsPerChunk;
+            this.centerZ -= this.is25D() ? dy / dev.dubhe.map.iso.IsoProjection.SIN : dy;
             this.lastMouseX = event.x();
             this.lastMouseY = event.y();
             this.refreshCanvas();

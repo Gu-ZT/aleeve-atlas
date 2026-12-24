@@ -34,6 +34,7 @@ public final class ServerPayloadHandler {
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         ServerPlayer player = event.getEntity();
         ServerMapSync.clear(player.getUUID());
+        dev.dubhe.map.iso.ServerIsoSync.clear(player.getUUID());
         PlayerPositionHandler.remove(player);
     }
 }

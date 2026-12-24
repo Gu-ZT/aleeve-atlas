@@ -1,0 +1,247 @@
+package dev.dubhe.map.iso;
+
+import net.minecraft.world.level.ChunkPos;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+
+/// 单维度的 2.5D 区块壳层缓存，按 32×32 区块区域文件持久化至 `iso_chunks/r.<rx>.<rz>.dat`。
+public final class IsoDimensionCache {
+    private static final Logger LOGGER = LoggerFactory.getLogger("aleeve_atlas/isocache");
+    private static final int REGION_SHIFT = 5;
+    private static final int REGION_SIZE = 1 << REGION_SHIFT;
+    private static final int MAX_LOADED_REGIONS = 24;
+    private static final int REGION_MAGIC = 0x4149534F; // "AISO"
+    private static final int REGION_FORMAT = 1;
+
+    private final Path isoDir;
+    private final Map<Long, IsoChunkShell> chunks = new HashMap<>();
+    private final Map<Long, RegionFile> loadedRegions = new LinkedHashMap<>(16, 0.75F, true);
+    private long revision;
+
+    public IsoDimensionCache(Path dimensionDir) {
+        this.isoDir = dimensionDir.resolve("iso_chunks");
+    }
+
+    public Path isoDir() {
+        return this.isoDir;
+    }
+
+    public synchronized long revision() {
+        return this.revision;
+    }
+
+    public synchronized Optional<IsoChunkShell> get(int chunkX, int chunkZ) {
+        long key = ChunkPos.pack(chunkX, chunkZ);
+        IsoChunkShell cached = this.chunks.get(key);
+        if (cached != null) {
+            this.loadedRegions.get(ChunkPos.pack(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
+            return Optional.of(cached);
+        }
+        RegionFile region = this.regionFor(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        IsoChunkShell loaded = region.get(chunkX & (REGION_SIZE - 1), chunkZ & (REGION_SIZE - 1));
+        if (loaded != null) {
+            this.chunks.put(key, loaded);
+            return Optional.of(loaded);
+        }
+        return Optional.empty();
+    }
+
+    public synchronized void put(IsoChunkShell shell) {
+        this.revision++;
+        long key = ChunkPos.pack(shell.chunkX(), shell.chunkZ());
+        this.chunks.put(key, shell);
+        RegionFile region = this.regionFor(shell.chunkX() >> REGION_SHIFT, shell.chunkZ() >> REGION_SHIFT);
+        region.put(shell.chunkX() & (REGION_SIZE - 1), shell.chunkZ() & (REGION_SIZE - 1), shell);
+        region.dirty = true;
+    }
+
+    public synchronized void invalidate(int chunkX, int chunkZ) {
+        this.revision++;
+        this.chunks.remove(ChunkPos.pack(chunkX, chunkZ));
+        this.regionFor(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT)
+                .remove(chunkX & (REGION_SIZE - 1), chunkZ & (REGION_SIZE - 1));
+    }
+
+    public synchronized void flush() {
+        for (RegionFile region : this.loadedRegions.values()) {
+            if (region.dirty) {
+                region.save();
+            }
+        }
+    }
+
+    public synchronized SyncSnapshot snapshotForSync() {
+        Map<Path, List<IsoChunkShell>> regions = new HashMap<>();
+        for (RegionFile region : this.loadedRegions.values()) {
+            regions.put(region.path, List.copyOf(region.entries.values()));
+        }
+        return new SyncSnapshot(this.isoDir, Map.copyOf(regions));
+    }
+
+    public static final class SyncSnapshot {
+        private final Path isoDir;
+        private final Map<Path, List<IsoChunkShell>> loadedRegions;
+
+        SyncSnapshot(Path isoDir, Map<Path, List<IsoChunkShell>> loadedRegions) {
+            this.isoDir = isoDir;
+            this.loadedRegions = loadedRegions;
+        }
+
+        public List<IsoChunkShell> readAll() {
+            List<IsoChunkShell> all = new ArrayList<>();
+            for (List<IsoChunkShell> list : this.loadedRegions.values()) {
+                all.addAll(list);
+            }
+            if (!Files.isDirectory(this.isoDir)) {
+                return all;
+            }
+            try (var stream = Files.newDirectoryStream(this.isoDir, "r.*.*.dat")) {
+                for (Path file : stream) {
+                    if (this.loadedRegions.containsKey(file)) {
+                        continue;
+                    }
+                    RegionFile region = new RegionFile(file);
+                    region.load();
+                    all.addAll(region.entries.values());
+                }
+            } catch (IOException e) {
+                LOGGER.warn("Failed to scan 2.5D iso chunk regions in {}", this.isoDir, e);
+            }
+            return all;
+        }
+    }
+
+    private RegionFile regionFor(int regionX, int regionZ) {
+        long regionKey = ChunkPos.pack(regionX, regionZ);
+        RegionFile existing = this.loadedRegions.get(regionKey);
+        if (existing != null) {
+            return existing;
+        }
+        Path path = this.isoDir.resolve("r." + regionX + "." + regionZ + ".dat");
+        RegionFile region = new RegionFile(path);
+        region.load();
+        this.loadedRegions.put(regionKey, region);
+        this.evictIfNeeded();
+        return region;
+    }
+
+    private void evictIfNeeded() {
+        if (this.loadedRegions.size() <= MAX_LOADED_REGIONS) {
+            return;
+        }
+        Iterator<Map.Entry<Long, RegionFile>> it = this.loadedRegions.entrySet().iterator();
+        while (this.loadedRegions.size() > MAX_LOADED_REGIONS && it.hasNext()) {
+            Map.Entry<Long, RegionFile> entry = it.next();
+            RegionFile region = entry.getValue();
+            if (region.dirty) {
+                region.save();
+            }
+            for (IsoChunkShell shell : region.entries.values()) {
+                this.chunks.remove(ChunkPos.pack(shell.chunkX(), shell.chunkZ()));
+            }
+            it.remove();
+        }
+    }
+
+    private static final class RegionFile {
+        private final Path path;
+        private final Map<Integer, IsoChunkShell> entries = new HashMap<>();
+        private boolean dirty;
+
+        private RegionFile(Path path) {
+            this.path = path;
+        }
+
+        private IsoChunkShell get(int localX, int localZ) {
+            return this.entries.get((localZ << REGION_SHIFT) | localX);
+        }
+
+        private void put(int localX, int localZ, IsoChunkShell shell) {
+            this.entries.put((localZ << REGION_SHIFT) | localX, shell);
+        }
+
+        private void remove(int localX, int localZ) {
+            if (this.entries.remove((localZ << REGION_SHIFT) | localX) != null) {
+                this.dirty = true;
+            }
+        }
+
+        private void load() {
+            if (!Files.exists(this.path)) {
+                return;
+            }
+            try (DataInputStream in = new DataInputStream(
+                    new BufferedInputStream(new GZIPInputStream(Files.newInputStream(this.path))))) {
+                int magic = in.readInt();
+                int format = in.readInt();
+                if (magic != REGION_MAGIC || format != REGION_FORMAT) {
+                    throw new IOException("Invalid iso region header");
+                }
+                int count = in.readInt();
+                for (int i = 0; i < count; i++) {
+                    IsoChunkShell shell = IsoChunkShell.readFrom(in);
+                    int key = ((shell.chunkZ() & (REGION_SIZE - 1)) << REGION_SHIFT)
+                            | (shell.chunkX() & (REGION_SIZE - 1));
+                    this.entries.put(key, shell);
+                }
+            } catch (Exception e) {
+                LOGGER.warn("Corrupt 2.5D region file {}, quarantining: {}", this.path, e.toString());
+                this.entries.clear();
+                quarantine(this.path);
+            }
+        }
+
+        private void save() {
+            try {
+                Files.createDirectories(this.path.getParent());
+                Path temp = this.path.resolveSibling(this.path.getFileName() + ".tmp");
+                try (DataOutputStream out = new DataOutputStream(
+                        new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(temp))))) {
+                    out.writeInt(REGION_MAGIC);
+                    out.writeInt(REGION_FORMAT);
+                    out.writeInt(this.entries.size());
+                    for (IsoChunkShell shell : this.entries.values()) {
+                        shell.writeTo(out);
+                    }
+                }
+                try {
+                    Files.move(temp, this.path, StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temp, this.path, StandardCopyOption.REPLACE_EXISTING);
+                }
+                this.dirty = false;
+            } catch (IOException e) {
+                LOGGER.warn("Failed to save 2.5D region file {}", this.path, e);
+            }
+        }
+
+        private static void quarantine(Path file) {
+            try {
+                Files.move(file, file.resolveSibling(file.getFileName() + ".corrupt"),
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException ignored) {
+                // 诊断备份失败不影响后续重新采样。
+            }
+        }
+    }
+}

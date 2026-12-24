@@ -31,5 +31,9 @@ public final class AtlasClientPayloads {
         event.register(ChunkDigestPayload.TYPE, ClientMapSync::handleDigest);
         event.register(ChunkDeltaPayload.TYPE, HandlerThread.NETWORK, ClientMapSync::handleDelta);
         event.register(TerritorySyncPayload.TYPE, ClientTerritorySync::handle);
+        event.register(dev.dubhe.map.iso.IsoSyncPayloads.IsoDigestPayload.TYPE,
+                dev.dubhe.map.client.iso.ClientIsoSync::handleDigest);
+        event.register(dev.dubhe.map.iso.IsoSyncPayloads.IsoDeltaPayload.TYPE, HandlerThread.NETWORK,
+                dev.dubhe.map.client.iso.ClientIsoSync::handleDelta);
     }
 }

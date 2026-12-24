@@ -42,7 +42,7 @@ public final class MapDimensionCache {
         this.dimensionDir = dimensionDir;
     }
 
-    public Optional<ChunkMapData> get(int chunkX, int chunkZ) {
+    public synchronized Optional<ChunkMapData> get(int chunkX, int chunkZ) {
         long key = ChunkPos.pack(chunkX, chunkZ);
         ChunkMapData cached = this.chunks.get(key);
         if (cached != null) {
@@ -64,14 +64,14 @@ public final class MapDimensionCache {
     ///
     /// 从内存的区域条目中移除并标记脏，实际的磁盘写入交由 `flush` 批量完成。
     /// 单次方块变更即写盘会在爆炸等场景下反复重写整个区域文件。
-    public void invalidate(int chunkX, int chunkZ) {
+    public synchronized void invalidate(int chunkX, int chunkZ) {
         this.revision++;
         this.chunks.remove(ChunkPos.pack(chunkX, chunkZ));
         this.regionFor(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT)
                 .remove(chunkX & (REGION_SIZE - 1), chunkZ & (REGION_SIZE - 1));
     }
 
-    public void put(ChunkMapData data) {
+    public synchronized void put(ChunkMapData data) {
         this.revision++;
         long key = ChunkPos.pack(data.chunkX(), data.chunkZ());
         this.chunks.put(key, data);
@@ -81,16 +81,16 @@ public final class MapDimensionCache {
     }
 
     /// 当前已访问的内存区块；同步全量地图应使用 snapshotForSync。
-    public List<ChunkMapData> loadedChunks() {
+    public synchronized List<ChunkMapData> loadedChunks() {
         return List.copyOf(this.chunks.values());
     }
 
-    public long revision() {
+    public synchronized long revision() {
         return this.revision;
     }
 
     /// 主线程捕获已加载区域的快照；磁盘遍历与解压由后台线程完成，不改变渲染缓存的 LRU。
-    public SyncSnapshot snapshotForSync() {
+    public synchronized SyncSnapshot snapshotForSync() {
         Map<Path, List<ChunkMapData>> regions = new HashMap<>();
         for (RegionFile region : this.loadedRegions.values()) {
             regions.put(region.path, List.copyOf(region.entries.values()));
@@ -150,7 +150,7 @@ public final class MapDimensionCache {
 
     /// 该缓存对应的维度目录（诊断用）。
     /// 当前驻留的区域文件数（诊断与 LRU 测试用）。
-    public int loadedRegionCount() {
+    public synchronized int loadedRegionCount() {
         return this.loadedRegions.size();
     }
 
@@ -158,7 +158,7 @@ public final class MapDimensionCache {
         return this.dimensionDir;
     }
 
-    public void flush() {
+    public synchronized void flush() {
         for (RegionFile region : this.loadedRegions.values()) {
             if (region.dirty) {
                 region.save();
