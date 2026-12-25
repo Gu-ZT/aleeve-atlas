@@ -102,6 +102,16 @@ public final class AtlasRenderPipelines {
             "world_map_icon_sdf", "core/world_map_icon_sdf");
     public static final GuiPipeline WORLD_MAP_ICON_SDF_GUI = GuiPipeline.of(() -> WORLD_MAP_ICON_SDF);
 
+    /// 背包快捷按钮圆角矩形背景（解析 SDF）。
+    public static final RenderPipeline INVENTORY_BUTTON_BG = markerPipeline(
+            "inventory_button_bg", "core/inventory_button_bg");
+    public static final GuiPipeline INVENTORY_BUTTON_BG_GUI = GuiPipeline.of(() -> INVENTORY_BUTTON_BG);
+
+    /// 背包快捷按钮图标（单图双通道 SDF）。
+    public static final RenderPipeline INVENTORY_ICON_SDF = markerPipeline(
+            "inventory_icon_sdf", "core/inventory_icon_sdf");
+    public static final GuiPipeline INVENTORY_ICON_SDF_GUI = GuiPipeline.of(() -> INVENTORY_ICON_SDF);
+
     private static RenderPipeline markerPipeline(String name, String fragmentShader) {
         return RenderPipeline.builder(GUI_TEXTURED_SNIPPET)
                 .withLocation(AleeveAtlas.id("pipeline/" + name))
@@ -125,5 +135,7 @@ public final class AtlasRenderPipelines {
         event.registerStaticPipeline(MAP_MARKER_ARROW, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(WORLD_MAP_BUTTON_BG, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(WORLD_MAP_ICON_SDF, RenderPassLayouts.COLOR_ONLY);
+        event.registerStaticPipeline(INVENTORY_BUTTON_BG, RenderPassLayouts.COLOR_ONLY);
+        event.registerStaticPipeline(INVENTORY_ICON_SDF, RenderPassLayouts.COLOR_ONLY);
     }
 }

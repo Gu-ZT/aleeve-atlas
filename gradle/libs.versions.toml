@@ -3,6 +3,7 @@ minecraft = "26.4.1"
 neoForge = "26.4.1.3-beta"
 modDevGradle = "2.0.151"
 anvillib = "2.0.1+snapshot.747"
+jei = "32.5.0.16"
 
 [libraries]
 anvillib-codec = { group = "dev.anvilcraft.lib", name = "anvillib-codec-neoforge-26.4", version.ref = "anvillib" }
@@ -13,6 +14,7 @@ anvillib-util = { group = "dev.anvilcraft.lib", name = "anvillib-util-neoforge-2
 anvillib-wheel = { group = "dev.anvilcraft.lib", name = "anvillib-wheel-neoforge-26.4", version.ref = "anvillib" }
 
 anvillib-rendering = { group = "dev.anvilcraft.lib", name = "anvillib-rendering-neoforge-26.4", version.ref = "anvillib" }
+jei-neoforge-api = { group = "mezz.jei", name = "jei-26.4-neoforge-api", version.ref = "jei" }
 
 [plugins]
 modDevGradle = { id = "net.neoforged.moddev", version.ref = "modDevGradle" }
