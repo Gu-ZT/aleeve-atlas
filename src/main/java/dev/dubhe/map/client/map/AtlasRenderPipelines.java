@@ -92,6 +92,16 @@ public final class AtlasRenderPipelines {
             "map_marker_arrow", "core/map_marker_arrow");
     public static final GuiPipeline MAP_MARKER_ARROW_GUI = GuiPipeline.of(() -> MAP_MARKER_ARROW);
 
+    /// 世界地图工具按钮圆角矩形背景（解析 SDF）。
+    public static final RenderPipeline WORLD_MAP_BUTTON_BG = markerPipeline(
+            "world_map_button_bg", "core/world_map_button_bg");
+    public static final GuiPipeline WORLD_MAP_BUTTON_BG_GUI = GuiPipeline.of(() -> WORLD_MAP_BUTTON_BG);
+
+    /// 世界地图工具按钮图标（双通道 SDF 图集）。
+    public static final RenderPipeline WORLD_MAP_ICON_SDF = markerPipeline(
+            "world_map_icon_sdf", "core/world_map_icon_sdf");
+    public static final GuiPipeline WORLD_MAP_ICON_SDF_GUI = GuiPipeline.of(() -> WORLD_MAP_ICON_SDF);
+
     private static RenderPipeline markerPipeline(String name, String fragmentShader) {
         return RenderPipeline.builder(GUI_TEXTURED_SNIPPET)
                 .withLocation(AleeveAtlas.id("pipeline/" + name))
@@ -113,5 +123,7 @@ public final class AtlasRenderPipelines {
         event.registerStaticPipeline(MAP_MARKER_CROSS, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(MAP_PING_RIPPLE, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(MAP_MARKER_ARROW, RenderPassLayouts.COLOR_ONLY);
+        event.registerStaticPipeline(WORLD_MAP_BUTTON_BG, RenderPassLayouts.COLOR_ONLY);
+        event.registerStaticPipeline(WORLD_MAP_ICON_SDF, RenderPassLayouts.COLOR_ONLY);
     }
 }

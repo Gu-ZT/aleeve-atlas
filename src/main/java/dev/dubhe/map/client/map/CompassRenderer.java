@@ -79,7 +79,8 @@ public final class CompassRenderer {
         }
         float topExtent = WORLD_COMPASS_LABEL_DISTANCE + minecraft.font.lineHeight / 2.0F;
         float edgeExtent = WORLD_COMPASS_LABEL_DISTANCE + textOverhang;
-        double horizontalScale = (screenWidth / 2.0 - WORLD_COMPASS_SCREEN_MARGIN) / edgeExtent;
+        int rightInset = position == CompassPosition.BOTTOM_RIGHT ? WorldMapIconButton.TOOLBAR_RIGHT_INSET : 0;
+        double horizontalScale = (Math.max(1.0, screenWidth - rightInset) / 2.0 - WORLD_COMPASS_SCREEN_MARGIN) / edgeExtent;
         float bottomInset = switch (position) {
             case TOP_LEFT, BOTTOM_LEFT -> WORLD_COMPASS_BOTTOM_INSET;
             case TOP_RIGHT, BOTTOM_RIGHT -> WORLD_COMPASS_SCREEN_MARGIN;
@@ -91,10 +92,11 @@ public final class CompassRenderer {
         int size = Math.min(configuredSize, Math.max(1, availableSize));
         float scale = size / (float) WORLD_COMPASS_BASE_SIZE;
         int margin = Math.min(Math.min((int) Math.ceil(edgeExtent * scale
-                + WORLD_COMPASS_SCREEN_MARGIN), screenWidth / 2), screenHeight / 2);
+                + WORLD_COMPASS_SCREEN_MARGIN), Math.max(1, (screenWidth - rightInset) / 2)), screenHeight / 2);
         int centerX = switch (position) {
             case TOP_LEFT, BOTTOM_LEFT -> margin;
-            case TOP_RIGHT, BOTTOM_RIGHT -> screenWidth - margin;
+            case TOP_RIGHT -> screenWidth - margin;
+            case BOTTOM_RIGHT -> Math.max(margin, screenWidth - rightInset - margin);
         };
         int centerY = switch (position) {
             case TOP_LEFT, TOP_RIGHT -> Math.min(screenHeight - margin,
