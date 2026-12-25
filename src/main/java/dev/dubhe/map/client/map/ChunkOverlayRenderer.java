@@ -9,6 +9,7 @@ import net.minecraft.world.level.Level;
 /// 区块边界和史莱姆区块覆盖层。
 public final class ChunkOverlayRenderer {
     private static final float WORLD_MAP_MIN_OVERLAY_PIXELS_PER_CHUNK = 0.8F;
+    private static final float WORLD_MAP_MIN_FORCED_GRID_PIXELS_PER_CHUNK = 0.4F;
     private static final int GRID_COLOR = 0x50000000;
     private static final int SLIME_COLOR = 0x5044DD44;
 
@@ -17,15 +18,25 @@ public final class ChunkOverlayRenderer {
 
     public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             double centerX, double centerZ, float pixelsPerChunk, int width, int height) {
-        renderOnWorldMap(graphics, config, Level.OVERWORLD, centerX, centerZ, pixelsPerChunk, width, height);
+        renderOnWorldMap(graphics, config, Level.OVERWORLD, centerX, centerZ, pixelsPerChunk, width, height, false);
     }
 
     public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             ResourceKey<Level> dimension, double centerX, double centerZ, float pixelsPerChunk,
             int width, int height) {
+        renderOnWorldMap(graphics, config, dimension, centerX, centerZ, pixelsPerChunk, width, height, false);
+    }
+
+    /// 在世界地图绘制区块网格与史莱姆区块覆盖层；{@code forceChunkGrid} 为真时强制显示区块网格。
+    public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
+            ResourceKey<Level> dimension, double centerX, double centerZ, float pixelsPerChunk,
+            int width, int height, boolean forceChunkGrid) {
+        boolean showGrid = forceChunkGrid || config.map.showChunkGrid;
         boolean showSlime = config.map.showSlimeChunks && Level.OVERWORLD.equals(dimension);
-        if (pixelsPerChunk < WORLD_MAP_MIN_OVERLAY_PIXELS_PER_CHUNK
-                || (!config.map.showChunkGrid && !showSlime)) {
+        float minPixels = forceChunkGrid
+                ? WORLD_MAP_MIN_FORCED_GRID_PIXELS_PER_CHUNK
+                : WORLD_MAP_MIN_OVERLAY_PIXELS_PER_CHUNK;
+        if (pixelsPerChunk < minPixels || (!showGrid && !showSlime)) {
             return;
         }
         Long seed = showSlime ? SlimeChunkTracker.currentSeed() : null;
@@ -37,7 +48,7 @@ public final class ChunkOverlayRenderer {
             for (int chunkZ = minZ; chunkZ <= maxZ; chunkZ++) {
                 double left = width / 2.0 + (chunkX * 16.0 - centerX) * pixelsPerChunk;
                 double top = height / 2.0 + (chunkZ * 16.0 - centerZ) * pixelsPerChunk;
-                drawCell(graphics, config.map.showChunkGrid,
+                drawCell(graphics, showGrid,
                         seed != null && SlimeChunkTracker.isSlimeChunk(seed, chunkX, chunkZ),
                         left, top, 16.0 * pixelsPerChunk, 16.0 * pixelsPerChunk,
                         false, 0.0, 0.0, 0.0);

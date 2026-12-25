@@ -61,4 +61,9 @@ public interface TerritoryGroup {
     default boolean showDisplayNameInTooltip() {
         return true;
     }
+
+    /// 是否在区块内叠加斜向条纹填充（如强加载区块等特殊状态覆层）。
+    default boolean hatched() {
+        return false;
+    }
 }

@@ -4,6 +4,8 @@ import com.mojang.blaze3d.platform.InputConstants;
 import org.lwjgl.sdl.SDLMouse;
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.AtlasSession;
+import dev.dubhe.map.api.map.WorldMapChunkClaimProvider;
+import dev.dubhe.map.api.map.WorldMapClaimModeApi;
 import dev.dubhe.map.api.map.WorldMapContextMenuEvent;
 import dev.dubhe.map.api.ping.MapPingInput;
 import dev.dubhe.map.api.ping.MinimapPingAPI;
@@ -15,6 +17,7 @@ import dev.dubhe.map.client.structure.ClientStructures;
 import dev.dubhe.map.client.structure.ClientStructureSearch;
 import dev.dubhe.map.client.structure.StructurePanel;
 import dev.dubhe.map.client.structure.StructureRenderer;
+import dev.dubhe.map.client.territory.TerritoryRenderer;
 import dev.dubhe.map.structure.StructureRecord;
 import net.minecraft.world.item.Items;
 import dev.dubhe.map.api.territory.AtlasTerritory;
@@ -61,11 +64,13 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -90,6 +95,11 @@ public final class WorldMapScreen extends Screen {
     private static final int CONTEXT_MENU_WIDTH = 160;
     private static final int CONTEXT_MENU_ROW_HEIGHT = 20;
     private static final int OPEN_ANIMATION_TICKS = 10;
+    private static final int MAX_CLAIM_DRAG_CHUNKS = 256;
+    private static final float MIN_HATCH_CHUNK_SCALE = 4.0F;
+    private static final double WORLD_MAP_HATCH_SPACING = 6.0;
+    private static final double WORLD_MAP_HATCH_THICKNESS = 1.0;
+    private static final float WORLD_MAP_HATCH_ALPHA_FACTOR = 0.65F;
 
     /// 当前打开的世界地图界面；未打开时为 null。
     private static WorldMapScreen active;
@@ -130,17 +140,28 @@ public final class WorldMapScreen extends Screen {
     private Button structureButton;
     private Button dimensionButton;
     private Button toggle25DButton;
+    private Button claimModeButton;
+    private boolean claimMode;
+    private WorldMapChunkClaimProvider.@Nullable ClaimGesture claimDragGesture;
+    private final Set<ChunkPos> claimSelection = new LinkedHashSet<>();
+    private @Nullable ChunkPos lastClaimChunk;
     private boolean dimensionMenuOpen;
     private List<ResourceKey<Level>> availableDimensions = List.of();
-    private @org.jspecify.annotations.Nullable StructureRecord hoveredStructure;
+    private @Nullable StructureRecord hoveredStructure;
 
     public WorldMapScreen(MapCanvas canvas, MapDimensionCache cache, double centerX,
             double centerZ) {
+        this(canvas, cache, centerX, centerZ, false);
+    }
+
+    public WorldMapScreen(MapCanvas canvas, MapDimensionCache cache, double centerX,
+            double centerZ, boolean initialClaimMode) {
         super(Component.translatable("aleeve_atlas.screen.world_map"));
         this.canvas = canvas;
         this.cache = cache;
         this.centerX = centerX;
         this.centerZ = centerZ;
+        this.claimMode = initialClaimMode && WorldMapClaimModeApi.activeProvider() != null;
         Minecraft minecraft = Minecraft.getInstance();
         this.viewedDimension = minecraft != null && minecraft.level != null
                 ? minecraft.level.dimension() : Level.OVERWORLD;
@@ -156,6 +177,13 @@ public final class WorldMapScreen extends Screen {
         this.refreshCanvas();
         this.addToolbarButtons();
         this.addCartographyButtons();
+        this.claimModeButton = addRenderableWidget(Button.builder(
+                        Component.translatable("aleeve_atlas.screen.world_map.claim_mode_exit"),
+                        b -> this.setClaimMode(!this.claimModeActive()))
+                .bounds(6, 6, 72, 20)
+                .tooltip(Tooltip.create(Component.translatable("aleeve_atlas.screen.world_map.claim_mode_tip")))
+                .build());
+        this.updateClaimModeButton();
         this.structures.init(this.width, this.height, this::addRenderableWidget);
         active = this;
         this.verifyScrollIfRequested();
@@ -222,6 +250,12 @@ public final class WorldMapScreen extends Screen {
         this.craftButton = addRenderableWidget(Button.builder(ClientCartography.text("craft"), b -> {
             if (this.craftingHeld != null) this.finishCartography();
             else {
+                if (this.claimMode) {
+                    this.claimMode = false;
+                    this.clearClaimDrag();
+                    this.updateClaimModeButton();
+                    this.refreshCanvas();
+                }
                 if (this.structures.open()) {
                     this.structures.toggle();
                 }
@@ -233,7 +267,7 @@ public final class WorldMapScreen extends Screen {
     }
 
     private void updateCartographyButtons() {
-        boolean available = ClientCartography.available();
+        boolean available = ClientCartography.available() && !this.claimModeActive();
         boolean inCurrent = this.isCurrentDimension();
         boolean busy = ClientCartography.busy();
         this.importButton.setVisible(available && ClientCartography.held(Items.FILLED_MAP) != null);
@@ -300,8 +334,85 @@ public final class WorldMapScreen extends Screen {
         graphics.disableScissor();
     }
 
+    static WorldMapScreen active() {
+        return active;
+    }
+
     static void clearActive() {
         active = null;
+    }
+
+    void enableClaimMode() {
+        if (WorldMapClaimModeApi.activeProvider() != null) {
+            this.setClaimMode(true);
+        }
+    }
+
+    private boolean claimModeActive() {
+        return this.claimMode && WorldMapClaimModeApi.activeProvider() != null;
+    }
+
+    private void setClaimMode(boolean enabled) {
+        this.claimMode = enabled && WorldMapClaimModeApi.activeProvider() != null;
+        this.craftingHeld = null;
+        this.contextMenu = null;
+        this.dimensionMenuOpen = false;
+        this.middleHeld = false;
+        this.wheelOpened = false;
+        this.dragging = false;
+        if (this.structures.open()) {
+            this.structures.toggle();
+        }
+        this.clearClaimDrag();
+        this.updateCartographyButtons();
+        this.updateClaimModeButton();
+        this.refreshCanvas();
+    }
+
+    private void clearClaimDrag() {
+        this.claimDragGesture = null;
+        this.claimSelection.clear();
+        this.lastClaimChunk = null;
+    }
+
+    private void updateClaimModeButton() {
+        if (this.claimModeButton == null) {
+            return;
+        }
+        WorldMapChunkClaimProvider provider = WorldMapClaimModeApi.activeProvider();
+        boolean visible = provider != null;
+        if (!visible && this.claimMode) {
+            this.claimMode = false;
+            this.clearClaimDrag();
+            this.updateCartographyButtons();
+            this.refreshCanvas();
+        }
+        this.claimModeButton.setVisible(visible);
+        this.claimModeButton.active = visible && this.craftingHeld == null;
+        if (visible) {
+            Component label = this.claimMode
+                    ? Component.translatable("aleeve_atlas.screen.world_map.claim_mode_exit")
+                    : provider.buttonLabel();
+            this.claimModeButton.setMessage(label);
+            int claimX = 6;
+            int rightEdge = this.width - 6;
+            if (this.craftButton != null && this.craftButton.isVisible()) {
+                rightEdge = Math.min(rightEdge, this.craftButton.getX() - 6);
+            }
+            if (this.importButton != null && this.importButton.isVisible()) {
+                rightEdge = Math.min(rightEdge, this.importButton.getX() - 6);
+            }
+            int available = rightEdge - claimX;
+            if (!this.claimMode && available < 20) {
+                this.claimModeButton.setVisible(false);
+                this.claimModeButton.active = false;
+                return;
+            }
+            int desiredWidth = Math.max(44, Math.min(84, this.font.width(label) + 12));
+            int claimWidth = Math.max(20, Math.min(desiredWidth, available));
+            this.claimModeButton.setX(claimX);
+            this.claimModeButton.setWidth(claimWidth);
+        }
     }
 
     /// 右下角竖排工具栏（自上而下：查看结构、维度切换、配置、路径点、分享给队伍、切换 2.5D / 2D）。
@@ -357,7 +468,6 @@ public final class WorldMapScreen extends Screen {
                 Tooltip.create(Component.translatable("aleeve_atlas.screen.waypoint_list")),
                 b -> Minecraft.getInstance().gui.setScreen(new WaypointListScreen(this, this.viewedDimension)),
                 () -> false));
-
         boolean synchronizedMode = AtlasSession.synchronizedMode();
         WorldMapIconButton share = new WorldMapIconButton(
                 x, startY + step * 4,
@@ -522,7 +632,9 @@ public final class WorldMapScreen extends Screen {
         if (!this.is25D()) {
             this.drawTerritories(graphics, logicalMouseX, logicalMouseY);
             ChunkOverlayRenderer.renderOnWorldMap(graphics, AtlasClientConfigs.CONFIG,
-                    this.viewedDimension, this.centerX, this.centerZ, this.pixelsPerChunk, width, height);
+                    this.viewedDimension, this.centerX, this.centerZ, this.pixelsPerChunk, width, height,
+                    this.claimModeActive());
+            this.drawClaimOverlay(graphics, logicalMouseX, logicalMouseY);
         }
         RadarRenderer.renderOnWorldMap(graphics, AtlasClientConfigs.CONFIG,
                 Minecraft.getInstance(), this.viewedDimension,
@@ -538,11 +650,14 @@ public final class WorldMapScreen extends Screen {
         this.drawTerritoryTooltip(graphics, logicalMouseX, logicalMouseY, mouseX, mouseY);
         this.drawWaypointLabels(graphics, mouseX, mouseY);
         CompassRenderer.renderOnWorldMap(graphics);
-        this.drawTerritoryLabels(graphics);
+        if (!this.is25D()) {
+            this.drawTerritoryLabels(graphics);
+        }
         this.drawLocationInfo(graphics, logicalMouseX, logicalMouseY);
         this.drawContextMenu(graphics, mouseX, mouseY);
         this.structures.extractRenderState(graphics, mouseX, mouseY);
         super.extractRenderState(graphics);
+        this.drawClaimHud(graphics);
         this.drawDimensionMenu(graphics, mouseX, mouseY);
         if (this.hoveredStructure != null && this.contextMenu == null && !this.dimensionMenuOpen
                 && !this.structures.contains(mouseX, mouseY) && mouseY > 30) {
@@ -556,12 +671,13 @@ public final class WorldMapScreen extends Screen {
     public void tick() {
         super.tick();
         this.updateCartographyButtons();
+        this.updateClaimModeButton();
         this.structureButton.active = this.craftingHeld == null;
         this.dimensionButton.active = this.craftingHeld == null;
         this.structures.update();
         this.openAnimationTicks = Math.min(OPEN_ANIMATION_TICKS, this.openAnimationTicks + 1);
         this.canvas.pollOverview();
-        if (this.middleHeld && !this.wheelOpened && this.isCurrentDimension()
+        if (!this.claimModeActive() && this.middleHeld && !this.wheelOpened && this.isCurrentDimension()
                 && ++this.middleHoldTicks >= MIDDLE_HOLD_TICKS) {
             this.contextMenu = null;
             this.wheelOpened = true;
@@ -625,6 +741,24 @@ public final class WorldMapScreen extends Screen {
                         ex - refChunkX + 1, ez - refChunkZ + 1, fill);
             }
             graphics.pose().popMatrix();
+            if (group.hatched() && chunkScale >= MIN_HATCH_CHUNK_SCALE) {
+                int hatch = TerritoryRenderer.hatchColor(
+                        group.borderStyle().colorArgb(), group.themeColorRgb(), WORLD_MAP_HATCH_ALPHA_FACTOR);
+                for (ChunkPos chunk : group.chunks()) {
+                    if (chunk.x() < minChunkX || chunk.x() > maxChunkX
+                            || chunk.z() < minChunkZ || chunk.z() > maxChunkZ) {
+                        continue;
+                    }
+                    double left = originX + (double) chunkScale * (chunk.x() - refChunkX);
+                    double right = originX + (double) chunkScale * (chunk.x() + 1 - refChunkX);
+                    double top = originZ + (double) chunkScale * (chunk.z() - refChunkZ);
+                    double bottom = originZ + (double) chunkScale * (chunk.z() + 1 - refChunkZ);
+                    TerritoryRenderer.drawCellHatch(graphics, left, top, right, bottom,
+                            chunk.x(), chunk.z(), 0.0, 0.0, this.width, this.height,
+                            WORLD_MAP_HATCH_SPACING, WORLD_MAP_HATCH_THICKNESS, hatch,
+                            false, 0.0, 0.0, 0.0);
+                }
+            }
             // 边框：仅在与非领地交界处描边，边界与填充共用亚像素坐标。
             for (ChunkPos chunk : group.chunks()) {
                 if (chunk.x() < minChunkX || chunk.x() > maxChunkX
@@ -854,9 +988,9 @@ public final class WorldMapScreen extends Screen {
         return (alpha << 24) | (rgb & 0xFFFFFF);
     }
 
-    /// 当前世界地图是否以 2.5D 渲染（启用 2.5D、非洞穴视图，且当前维度未处于带天花板维度的顶棚下方）。
+    /// 当前世界地图是否以 2.5D 渲染（启用 2.5D、非洞穴视图、未处于声明模式，且当前维度未处于带天花板维度的顶棚下方）。
     private boolean is25D() {
-        if (!AtlasClientConfigs.CONFIG.map.enable25D || this.caveView) {
+        if (this.claimModeActive() || !AtlasClientConfigs.CONFIG.map.enable25D || this.caveView) {
             return false;
         }
         if (this.isCurrentDimension() && this.minecraft != null
@@ -865,6 +999,123 @@ public final class WorldMapScreen extends Screen {
             return false;
         }
         return true;
+    }
+
+    private void drawClaimOverlay(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        if (!this.claimModeActive()) {
+            return;
+        }
+        WorldMapChunkClaimProvider provider = WorldMapClaimModeApi.activeProvider();
+        if (provider == null) {
+            return;
+        }
+        float chunkScale = ChunkMapData.SIZE * this.pixelsPerChunk;
+        if (this.claimDragGesture != null) {
+            for (ChunkPos chunk : this.claimSelection) {
+                double left = this.width / 2.0 + (chunk.x() * (double) ChunkMapData.SIZE - this.centerX)
+                        * this.pixelsPerChunk;
+                double top = this.height / 2.0 + (chunk.z() * (double) ChunkMapData.SIZE - this.centerZ)
+                        * this.pixelsPerChunk;
+                double right = left + chunkScale;
+                double bottom = top + chunkScale;
+                if (right < 0.0 || left > this.width || bottom < 0.0 || top > this.height) {
+                    continue;
+                }
+                int fill = provider.previewColorArgb(this.viewedDimension, chunk, this.claimDragGesture);
+                int border = (fill & 0x00FFFFFF) | 0xFF000000;
+                this.drawChunkBox(graphics, left, top, right, bottom, fill, border);
+            }
+        }
+        if (mouseY > 30 && this.contextMenu == null && !this.dimensionMenuOpen
+                && !this.structures.contains(mouseX, mouseY)) {
+            ChunkPos hovered = this.chunkAtScreen(mouseX, mouseY);
+            if (hovered != null) {
+                double left = this.width / 2.0 + (hovered.x() * (double) ChunkMapData.SIZE - this.centerX)
+                        * this.pixelsPerChunk;
+                double top = this.height / 2.0 + (hovered.z() * (double) ChunkMapData.SIZE - this.centerZ)
+                        * this.pixelsPerChunk;
+                this.drawChunkBox(graphics, left, top, left + chunkScale, top + chunkScale, 0, 0xCCFFFFFF);
+            }
+        }
+    }
+
+    private void drawChunkBox(GuiGraphicsExtractor graphics, double left, double top,
+            double right, double bottom, int fillColor, int borderColor) {
+        double sizeX = right - left;
+        double sizeZ = bottom - top;
+        if (sizeX <= 0.0 || sizeZ <= 0.0) {
+            return;
+        }
+        if (fillColor != 0) {
+            this.fillClippedWorldRect(graphics, left, top, sizeX, sizeZ, fillColor);
+        }
+        double bw = Math.min(1.0, Math.min(sizeX, sizeZ));
+        this.fillClippedWorldRect(graphics, left, top, sizeX, bw, borderColor);
+        this.fillClippedWorldRect(graphics, left, bottom - bw, sizeX, bw, borderColor);
+        this.fillClippedWorldRect(graphics, left, top, bw, sizeZ, borderColor);
+        this.fillClippedWorldRect(graphics, right - bw, top, bw, sizeZ, borderColor);
+    }
+
+    private void drawClaimHud(GuiGraphicsExtractor graphics) {
+        if (!this.claimModeActive()) {
+            return;
+        }
+        WorldMapChunkClaimProvider provider = WorldMapClaimModeApi.activeProvider();
+        if (provider == null) {
+            return;
+        }
+        if (!this.structures.open()) {
+            List<Component> lines = new ArrayList<>(provider.statusLines(this.viewedDimension));
+            Component feedback = provider.lastFeedback();
+            if (feedback != null && !feedback.getString().isEmpty()) {
+                lines.add(feedback);
+            }
+            if (!lines.isEmpty()) {
+                int maxLineWidth = 0;
+                for (Component line : lines) {
+                    maxLineWidth = Math.max(maxLineWidth, this.font.width(line));
+                }
+                int boxWidth = Math.min(Math.max(12, this.width - 12), maxLineWidth + 10);
+                int maxTextWidth = Math.max(1, boxWidth - 10);
+                int boxHeight = lines.size() * 10 + 6;
+                int x = 6;
+                int y = 32;
+                graphics.fill(x, y, x + boxWidth, y + boxHeight, 0xC8101010);
+                graphics.fill(x, y, x + boxWidth, y + 1, 0x80AAAAAA);
+                graphics.fill(x, y + boxHeight - 1, x + boxWidth, y + boxHeight, 0x80AAAAAA);
+                graphics.fill(x, y, x + 1, y + boxHeight, 0x80AAAAAA);
+                graphics.fill(x + boxWidth - 1, y, x + boxWidth, y + boxHeight, 0x80AAAAAA);
+                int textY = y + 4;
+                for (Component line : lines) {
+                    if (this.font.width(line) <= maxTextWidth) {
+                        graphics.text(this.font, line, x + 5, textY, 0xFFFFFFFF, true);
+                    } else {
+                        graphics.text(this.font, this.font.plainSubstrByWidth(line.getString(), maxTextWidth),
+                                x + 5, textY, 0xFFFFFFFF, true);
+                    }
+                    textY += 10;
+                }
+            }
+        }
+        Component help = provider.helpText();
+        int textWidth = this.font.width(help);
+        if (textWidth > 0) {
+            float maxBannerWidth = Math.max(40.0F, this.width - 16.0F);
+            float scale = Math.min(1.0F, maxBannerWidth / textWidth);
+            int halfScaled = Math.round(textWidth * scale * 0.5F);
+            int centerX = this.width / 2;
+            int y = this.height - 12;
+            graphics.fill(centerX - halfScaled - 4, y - 2, centerX + halfScaled + 4, y + 10, 0xB0101010);
+            if (scale < 1.0F) {
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(centerX, y + 4.0F);
+                graphics.pose().scale(scale, scale);
+                graphics.centeredText(this.font, help, 0, -4, 0xFFFFFFFF);
+                graphics.pose().popMatrix();
+            } else {
+                graphics.centeredText(this.font, help, centerX, y, 0xFFFFFFFF);
+            }
+        }
     }
 
     private double mapToScreenY(double worldY, double worldZ) {
@@ -1241,7 +1492,8 @@ public final class WorldMapScreen extends Screen {
             return true;
         }
         event = this.logicalMouseEvent(event);
-        if (this.craftingHeld == null && event.button() == InputConstants.MOUSE_BUTTON_LEFT && event.y() > 30) {
+        if (this.craftingHeld == null && !this.claimModeActive()
+                && event.button() == InputConstants.MOUSE_BUTTON_LEFT && event.y() > 30) {
             StructureRecord record = this.findStructureAt(event.x(), event.y());
             if (record != null) {
                 this.structures.select(record);
@@ -1265,6 +1517,38 @@ public final class WorldMapScreen extends Screen {
                 this.minecraft.gui.setScreen(new CartographyConfirmScreen(this, this.craftingHeld, x, z, colors));
             }
             return true;
+        }
+        if (this.claimModeActive()) {
+            if (event.button() == InputConstants.MOUSE_BUTTON_MIDDLE) {
+                this.dragging = true;
+                this.lastMouseX = event.x();
+                this.lastMouseY = event.y();
+                return true;
+            }
+            if (event.y() <= 30) {
+                return true;
+            }
+            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+                if (event.hasAltDown()) {
+                    this.dragging = true;
+                    this.lastMouseX = event.x();
+                    this.lastMouseY = event.y();
+                    return true;
+                }
+                this.startClaimDrag(event.x(), event.y(),
+                        event.hasShiftDown()
+                                ? WorldMapChunkClaimProvider.ClaimGesture.FORCE_LOAD
+                                : WorldMapChunkClaimProvider.ClaimGesture.CLAIM);
+                return true;
+            }
+            if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
+                this.startClaimDrag(event.x(), event.y(),
+                        event.hasShiftDown()
+                                ? WorldMapChunkClaimProvider.ClaimGesture.UNFORCE_LOAD
+                                : WorldMapChunkClaimProvider.ClaimGesture.UNCLAIM);
+                return true;
+            }
+            return false;
         }
         if (event.button() == InputConstants.MOUSE_BUTTON_MIDDLE) {
             if (!this.isCurrentDimension()) {
@@ -1295,6 +1579,35 @@ public final class WorldMapScreen extends Screen {
             return true;
         }
         return false;
+    }
+
+    private void startClaimDrag(double screenX, double screenY,
+            WorldMapChunkClaimProvider.ClaimGesture gesture) {
+        this.dragging = false;
+        this.middleHeld = false;
+        this.claimSelection.clear();
+        this.claimDragGesture = gesture;
+        ChunkPos chunk = this.chunkAtScreen(screenX, screenY);
+        if (chunk != null) {
+            this.claimSelection.add(chunk);
+            this.lastClaimChunk = chunk;
+        } else {
+            this.lastClaimChunk = null;
+        }
+    }
+
+    private void commitClaimDrag() {
+        WorldMapChunkClaimProvider.ClaimGesture gesture = this.claimDragGesture;
+        Set<ChunkPos> snapshot = this.claimSelection.isEmpty()
+                ? Set.of() : Set.copyOf(this.claimSelection);
+        this.clearClaimDrag();
+        if (gesture == null || snapshot.isEmpty()) {
+            return;
+        }
+        WorldMapChunkClaimProvider provider = WorldMapClaimModeApi.activeProvider();
+        if (provider != null) {
+            provider.submit(this.viewedDimension, snapshot, gesture);
+        }
     }
 
     /// 在地图位置打开创建路径点或删除路径点的菜单。
@@ -1487,6 +1800,20 @@ public final class WorldMapScreen extends Screen {
         if (Minecraft.getInstance().options.keyPlayerList.matchesMouse(event)) {
             this.playerListKeyHeld = false;
         }
+        if (this.claimDragGesture != null) {
+            boolean matchesButton = (this.claimDragGesture == WorldMapChunkClaimProvider.ClaimGesture.CLAIM
+                    || this.claimDragGesture == WorldMapChunkClaimProvider.ClaimGesture.FORCE_LOAD)
+                    ? event.button() == InputConstants.MOUSE_BUTTON_LEFT
+                    : event.button() == InputConstants.MOUSE_BUTTON_RIGHT;
+            if (matchesButton) {
+                this.commitClaimDrag();
+                return true;
+            }
+        }
+        if (event.button() == InputConstants.MOUSE_BUTTON_MIDDLE && this.dragging) {
+            this.dragging = false;
+            return true;
+        }
         if (this.structures.contains(event.x(), event.y())) {
             this.middleHeld = false;
             this.dragging = false;
@@ -1519,7 +1846,7 @@ public final class WorldMapScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        if (this.structures.contains(event.x(), event.y()) && !this.dragging) {
+        if (this.structures.contains(event.x(), event.y()) && !this.dragging && this.claimDragGesture == null) {
             return true;
         }
         if (this.contextMenu != null) {
@@ -1527,6 +1854,26 @@ public final class WorldMapScreen extends Screen {
         }
         this.dimensionMenuOpen = false;
         if (this.wheelOpened || this.middleHeld) {
+            return true;
+        }
+        if (this.claimDragGesture != null) {
+            event = this.logicalMouseEvent(event);
+            ChunkPos current = this.chunkAtScreen(event.x(), event.y());
+            if (current != null) {
+                if (this.lastClaimChunk == null) {
+                    if (this.claimSelection.size() < MAX_CLAIM_DRAG_CHUNKS) {
+                        this.claimSelection.add(current);
+                    }
+                } else {
+                    for (ChunkPos step : ClaimBrushPath.lineBetween(this.lastClaimChunk, current)) {
+                        if (this.claimSelection.size() >= MAX_CLAIM_DRAG_CHUNKS) {
+                            break;
+                        }
+                        this.claimSelection.add(step);
+                    }
+                }
+                this.lastClaimChunk = current;
+            }
             return true;
         }
         if (this.dragging) {
@@ -1585,6 +1932,10 @@ public final class WorldMapScreen extends Screen {
             return true;
         }
         if (this.craftingHeld != null && event.key() == InputConstants.KEY_ESCAPE) { this.finishCartography(); return true; }
+        if (event.key() == InputConstants.KEY_ESCAPE && this.claimModeActive()) {
+            this.setClaimMode(false);
+            return true;
+        }
         this.middleHeld = false;
         if (this.contextMenu != null || this.wheelOpened) {
             this.contextMenu = null;
@@ -1696,6 +2047,7 @@ public final class WorldMapScreen extends Screen {
         this.contextMenu = null;
         this.dimensionMenuOpen = false;
         this.craftingHeld = null;
+        this.clearClaimDrag();
         this.middleHeld = false;
         this.dragging = false;
         this.importedHighlight = null;
@@ -1704,6 +2056,7 @@ public final class WorldMapScreen extends Screen {
             this.dimensionButton.setTooltip(this.dimensionButtonTooltip());
         }
         this.updateCartographyButtons();
+        this.updateClaimModeButton();
         if (!this.isCurrentDimension() && AtlasSession.synchronizedMode()) {
             ClientMapSync.reportLocalDigestFor(target);
         }

@@ -133,7 +133,7 @@ class TerritoryRegistryTest {
     void patchChunksPreservesBehaviorFlags() {
         TerritoryRegistry registry = new TerritoryRegistry();
         TerritoryGroup custom = new BehaviorTerritory("overlay", OVERWORLD, Set.of(new ChunkPos(0, 0)),
-                false, false, false, false);
+                false, false, false, false, true);
         registry.upsertTerritory(custom);
 
         registry.patchChunks(OVERWORLD, "overlay", Set.of(new ChunkPos(1, 0)), Set.of());
@@ -143,6 +143,13 @@ class TerritoryRegistryTest {
         Assertions.assertFalse(patched.notifyBoundaryCrossing());
         Assertions.assertFalse(patched.showInLocationBar());
         Assertions.assertFalse(patched.showDisplayNameInTooltip());
+        Assertions.assertTrue(patched.hatched());
+    }
+
+    @Test
+    void defaultTerritoryIsNotHatched() {
+        TerritoryGroup simple = territory("plain", Set.of(new ChunkPos(0, 0)));
+        Assertions.assertFalse(simple.hatched());
     }
 
     private static TerritoryGroup find(TerritoryRegistry registry, String id) {
@@ -166,7 +173,7 @@ class TerritoryRegistryTest {
 
     private record BehaviorTerritory(String territoryId, ResourceKey<Level> dimension, Set<ChunkPos> chunks,
             boolean showMapLabel, boolean notifyBoundaryCrossing, boolean showInLocationBar,
-            boolean showDisplayNameInTooltip) implements TerritoryGroup {
+            boolean showDisplayNameInTooltip, boolean hatched) implements TerritoryGroup {
         @Override
         public Component displayName() {
             return Component.literal(this.territoryId);

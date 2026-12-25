@@ -201,6 +201,10 @@ public class AleeveAtlasLanguageProvider extends LanguageProvider {
         add("aleeve_atlas.screen.world_map.toggle_25d", "Switch 2.5D / 2D");
         add("aleeve_atlas.screen.world_map.toggle_25d.to_2d", "Current: 2.5D — Click to switch to 2D");
         add("aleeve_atlas.screen.world_map.toggle_25d.to_25d", "Current: 2D — Click to switch to 2.5D");
+        add("aleeve_atlas.screen.world_map.claim_mode_exit", "Exit Claim");
+        add("aleeve_atlas.screen.world_map.claim_mode_tip", "Toggle chunk claiming mode");
+        add("aleeve_atlas.screen.world_map.claim_help",
+                "Left/Drag: Claim · Right/Drag: Unclaim · Shift+L/R: Force-load · Middle/Alt+Drag: Pan · Esc: Exit");
         add("aleeve_atlas.ping.type.general", "General");
         add("aleeve_atlas.ping.type.danger", "Danger");
         add("aleeve_atlas.ping.type.warning", "Warning");
