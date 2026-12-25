@@ -236,10 +236,8 @@ public final class ClientIsoSync {
                 continue;
             }
             cache.put(write.shell);
-            if (write.dimension.equals(currentDim)) {
-                manager.isoTiles().invalidateChunk(write.shell.chunkX(), write.shell.chunkZ(),
-                        minecraft.level.getMinY(), minecraft.level.getMaxY());
-            }
+            manager.invalidateIsoChunk(write.dimension, write.shell.chunkX(), write.shell.chunkZ(),
+                    minecraft.level.getMinY(), minecraft.level.getMaxY());
             updated = true;
         }
         if (updated) {

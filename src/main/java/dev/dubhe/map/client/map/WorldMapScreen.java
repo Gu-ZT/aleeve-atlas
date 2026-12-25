@@ -882,7 +882,7 @@ public final class WorldMapScreen extends Screen {
         if (manager == null || minecraft.level == null) {
             return;
         }
-        var isoTiles = manager.isoTiles();
+        var isoTiles = manager.isoTilesFor(this.viewedDimension);
         String dimKey = dev.dubhe.map.storage.ServerKey.resolveMapCache(minecraft)
                 + "/" + this.viewedDimension.identifier();
         isoTiles.switchDimension(dimKey);
@@ -1077,7 +1077,7 @@ public final class WorldMapScreen extends Screen {
             ClientMapManager manager = AtlasClientMap.manager();
             if (manager != null) {
                 double u = this.screenToWorldX(this.lastMouseX);
-                var hit = manager.isoTiles().pickSurface(u, v);
+                var hit = manager.isoTilesFor(this.viewedDimension).pickSurface(u, v);
                 if (hit != null) {
                     return hit.blockZ() + 0.5;
                 }

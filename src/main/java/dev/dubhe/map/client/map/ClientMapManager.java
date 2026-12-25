@@ -73,6 +73,8 @@ public final class ClientMapManager {
 
     private final MapTexture texture = new MapTexture(AleeveAtlas.id("minimap"));
     private final IsoTileManager isoTiles = new IsoTileManager();
+    /// 跨维度世界地图专用的 2.5D 瓦片管理器，与当前维度小地图隔离，避免两个维度的瓦片混拼。
+    private final IsoTileManager crossDimIsoTiles = new IsoTileManager();
     private final Map<String, MapDimensionCache> caches = new HashMap<>();
     private final Map<String, IsoDimensionCache> isoCaches = new HashMap<>();
     private final Map<String, MapDimensionCache> externalCaveCaches = new HashMap<>();
@@ -104,6 +106,25 @@ public final class ClientMapManager {
 
     public IsoTileManager isoTiles() {
         return this.isoTiles;
+    }
+
+    /// 返回指定维度对应的 2.5D 瓦片管理器：当前维度与小地图共享缓存，跨维度使用独立实例防止串维度拼图。
+    public IsoTileManager isoTilesFor(ResourceKey<Level> dimension) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (dimension != null && minecraft.level != null && dimension.equals(minecraft.level.dimension())) {
+            return this.isoTiles;
+        }
+        return this.crossDimIsoTiles;
+    }
+
+    public void invalidateIsoChunk(String dimensionId, int chunkX, int chunkZ, int minY, int maxY) {
+        String suffix = "/" + dimensionId;
+        if (this.isoTiles.activeDimensionKey().endsWith(suffix)) {
+            this.isoTiles.invalidateChunk(chunkX, chunkZ, minY, maxY);
+        }
+        if (this.crossDimIsoTiles.activeDimensionKey().endsWith(suffix)) {
+            this.crossDimIsoTiles.invalidateChunk(chunkX, chunkZ, minY, maxY);
+        }
     }
 
     /// 显示层与同步地表缓存分离，洞穴数据不能通过现有地表协议覆盖队友的地表图。
@@ -164,6 +185,7 @@ public final class ClientMapManager {
     public void onResourceReload() {
         this.textureRegistered = false;
         this.isoTiles.onResourceReload();
+        this.crossDimIsoTiles.onResourceReload();
     }
 
     /// 标记某区块需要重新采样。
@@ -330,6 +352,7 @@ public final class ClientMapManager {
                 }
             }
             if (active25D) {
+                this.isoTiles.switchDimension(serverKey + "/" + level.dimension().identifier());
                 this.isoTiles.updateMinimap(
                         IsoProjection.u(minecraft.player.getX()),
                         IsoProjection.v(minecraft.player.getY(), minecraft.player.getZ()),
@@ -355,6 +378,7 @@ public final class ClientMapManager {
     public void releaseTexture() {
         this.texture.close();
         this.isoTiles.close();
+        this.crossDimIsoTiles.close();
     }
 
     public MapTexture texture() {
@@ -485,6 +509,7 @@ public final class ClientMapManager {
         DIRTY_ISO_CHUNKS.clear();
         this.texture.clearAll();
         this.isoTiles.clearAll();
+        this.crossDimIsoTiles.clearAll();
     }
 
     private MapDimensionCache cacheFor(Minecraft minecraft, String serverKey, ResourceKey<Level> dimension) {
