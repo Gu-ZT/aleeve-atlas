@@ -120,6 +120,7 @@ public class AleeveAtlasLanguageProvider extends LanguageProvider {
         add("aleeve_atlas.diagnostic.team", "Team: provider %s, team %s, color #%s");
         add("aleeve_atlas.message.waypoint_created", "Waypoint created at %s, %s, %s");
         add("aleeve_atlas.message.death_point_added", "Death point recorded");
+        add("aleeve_atlas.message.death_point_removed", "Removed nearby death point");
 
         add("aleeve_atlas.message.waypoint_exported", "Exported waypoints to %s");
         add("aleeve_atlas.message.waypoint_export_failed", "Failed to export waypoints");

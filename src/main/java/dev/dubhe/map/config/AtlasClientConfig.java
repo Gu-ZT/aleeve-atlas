@@ -276,6 +276,13 @@ public class AtlasClientConfig {
         @Comment("Keep previous death waypoints when dying again. Disable to keep only the latest death point.")
         public boolean keepHistoricalDeathPoints = true;
 
+        @Comment("Automatically remove your own death waypoints when you come close to them.")
+        public boolean autoRemoveDeathPoints = false;
+
+        @Comment("Distance in blocks within which approaching a death waypoint removes it (1 ~ 64).")
+        @BoundedDiscrete(min = 1, max = 64)
+        public int autoRemoveDeathPointDistance = 8;
+
         @CollapsibleObject
         @Comment("Waypoint rendering settings for the 3D world overlay and maps.")
         public Rendering rendering = new Rendering();

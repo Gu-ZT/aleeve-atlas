@@ -29,6 +29,8 @@ class DeathWaypointConfigTest {
         Assertions.assertTrue(config.waypoint.enableDeathPoints);
         Assertions.assertFalse(config.waypoint.deathPointsHiddenByDefault);
         Assertions.assertTrue(config.waypoint.keepHistoricalDeathPoints);
+        Assertions.assertFalse(config.waypoint.autoRemoveDeathPoints);
+        Assertions.assertEquals(8, config.waypoint.autoRemoveDeathPointDistance);
     }
 
     @Test
@@ -76,5 +78,40 @@ class DeathWaypointConfigTest {
         Assertions.assertTrue(latestOnly.all().stream().anyMatch(w -> w.id().equals(second.id())));
         Assertions.assertFalse(latestOnly.all().stream().anyMatch(w -> w.id().equals(first.id())));
         Assertions.assertTrue(latestOnly.all().stream().anyMatch(w -> w.name().equals("home")));
+    }
+
+    @Test
+    void autoRemoveDeathPointsRemovesOnlyOwnDeathPointsWithin3dRadius() {
+        WaypointStore store = WaypointStore.open(this.tempDir, "auto_remove", Level.OVERWORLD);
+        Waypoint nearVisible = Waypoint.deathPoint(new BlockPos(10, 64, 10), Level.OVERWORLD, true);
+        Waypoint nearHidden = Waypoint.deathPoint(new BlockPos(12, 65, 10), Level.OVERWORLD, false);
+        Waypoint farHorizontal = Waypoint.deathPoint(new BlockPos(30, 64, 10), Level.OVERWORLD, true);
+        Waypoint farVertical = Waypoint.deathPoint(new BlockPos(10, 40, 10), Level.OVERWORLD, true);
+        Waypoint sharedDeath = Waypoint.deathPoint(new BlockPos(10, 64, 10), Level.OVERWORLD, true)
+                .withSource("teammate");
+        Waypoint normalWaypoint = Waypoint.create("home", new BlockPos(10, 64, 10), Level.OVERWORLD, 0xFF00FF00);
+        store.upsert(nearVisible);
+        store.upsert(nearHidden);
+        store.upsert(farHorizontal);
+        store.upsert(farVertical);
+        store.upsert(sharedDeath);
+        store.upsert(normalWaypoint);
+
+        AtlasClientConfig.Waypoint config = new AtlasClientConfig.Waypoint();
+        config.autoRemoveDeathPoints = false;
+        config.autoRemoveDeathPointDistance = 8;
+        Assertions.assertEquals(0, ClientWaypoints.removeNearbyDeathPoints(store, 10.5, 64.5, 10.5, config));
+        Assertions.assertEquals(6, store.all().size());
+
+        config.autoRemoveDeathPoints = true;
+        int removed = ClientWaypoints.removeNearbyDeathPoints(store, 10.5, 64.5, 10.5, config);
+        Assertions.assertEquals(2, removed);
+        Assertions.assertEquals(4, store.all().size());
+        Assertions.assertFalse(store.get(nearVisible.id()).isPresent());
+        Assertions.assertFalse(store.get(nearHidden.id()).isPresent());
+        Assertions.assertTrue(store.get(farHorizontal.id()).isPresent());
+        Assertions.assertTrue(store.get(farVertical.id()).isPresent());
+        Assertions.assertTrue(store.get(sharedDeath.id()).isPresent());
+        Assertions.assertTrue(store.get(normalWaypoint.id()).isPresent());
     }
 }
