@@ -686,7 +686,10 @@ public final class WorldMapScreen extends Screen {
         if (animationProgress < 1.0F) {
             graphics.pose().popMatrix();
         }
-        this.drawTerritoryTooltip(graphics, logicalMouseX, logicalMouseY, mouseX, mouseY);
+        if (this.contextMenu == null && !this.dimensionMenuOpen
+                && !this.isOverToolbar(mouseX, mouseY) && !this.structures.contains(mouseX, mouseY)) {
+            this.drawTerritoryTooltip(graphics, logicalMouseX, logicalMouseY, mouseX, mouseY);
+        }
         this.drawWaypointLabels(graphics, mouseX, mouseY);
         CompassRenderer.renderOnWorldMap(graphics);
         if (!this.is25D()) {
@@ -1413,11 +1416,16 @@ public final class WorldMapScreen extends Screen {
         graphics.fill(x + menuWidth - 1, y, x + menuWidth,
                 y + menuHeight, 0xFFAAAAAA);
         for (int index = 0; index < this.contextMenu.actions().size(); index++) {
+            int rowY = y + 2 + index * CONTEXT_MENU_ROW_HEIGHT;
+            boolean hovered = this.contextMenuContains(mouseX, mouseY)
+                    && mouseY >= rowY && mouseY < rowY + CONTEXT_MENU_ROW_HEIGHT;
+            if (hovered) {
+                graphics.fill(x + 1, rowY, x + menuWidth - 1, rowY + CONTEXT_MENU_ROW_HEIGHT, 0x40FFFFFF);
+            }
             Component label = this.contextMenu.actions().get(index).label();
             graphics.text(this.font, this.font.plainSubstrByWidth(label.getString(), menuWidth - 16),
-                    x + 8, y + 10 + index * CONTEXT_MENU_ROW_HEIGHT, 0xFFFFFFFF);
-            if (this.contextMenuContains(mouseX, mouseY)
-                    && (mouseY - y - 4) / CONTEXT_MENU_ROW_HEIGHT == index) {
+                    x + 8, rowY + 6, 0xFFFFFFFF);
+            if (hovered && this.font.width(label) > menuWidth - 16) {
                 graphics.setTooltipForNextFrame(label, mouseX, mouseY);
             }
         }
@@ -1723,7 +1731,7 @@ public final class WorldMapScreen extends Screen {
         if (this.contextMenu == null) {
             return;
         }
-        int index = (int) Math.floor((mouseY - this.contextMenu.screenY() - 4.0)
+        int index = (int) Math.floor((mouseY - this.contextMenu.screenY() - 2.0)
                 / CONTEXT_MENU_ROW_HEIGHT);
         if (index >= 0 && index < this.contextMenu.actions().size()) {
             this.contextMenu.actions().get(index).action().run();
@@ -2181,7 +2189,8 @@ public final class WorldMapScreen extends Screen {
             graphics.text(this.font, this.font.plainSubstrByWidth(label.getString(), menuWidth - 12),
                     x + 6, rowY + 6, 0xFFFFFFFF);
             if (mouseX >= x && mouseX < x + menuWidth
-                    && mouseY >= rowY && mouseY < rowY + CONTEXT_MENU_ROW_HEIGHT) {
+                    && mouseY >= rowY && mouseY < rowY + CONTEXT_MENU_ROW_HEIGHT
+                    && this.font.width(label) > menuWidth - 12) {
                 graphics.setTooltipForNextFrame(label, mouseX, mouseY);
             }
         }
