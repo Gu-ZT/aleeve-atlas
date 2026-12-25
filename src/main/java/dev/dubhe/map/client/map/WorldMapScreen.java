@@ -94,7 +94,7 @@ public final class WorldMapScreen extends Screen {
     private static final int MIDDLE_HOLD_TICKS = 8;
     private static final int CONTEXT_MENU_WIDTH = 160;
     private static final int CONTEXT_MENU_ROW_HEIGHT = 20;
-    private static final int OPEN_ANIMATION_TICKS = 10;
+    static final long OPEN_ANIMATION_DURATION_NANOS = 500_000_000L;
     private static final int MAX_CLAIM_DRAG_CHUNKS = 256;
     private static final float MIN_HATCH_CHUNK_SCALE = 4.0F;
     private static final double WORLD_MAP_HATCH_SPACING = 6.0;
@@ -116,7 +116,8 @@ public final class WorldMapScreen extends Screen {
     private float pixelsPerChunk = 4.0F;
     private final WorldMapZoom zoom = new WorldMapZoom(4.0F, MIN_PIXELS_PER_CHUNK, MAX_PIXELS_PER_CHUNK);
     private boolean wasZoomAnimating;
-    private int openAnimationTicks;
+    private boolean openAnimationStarted;
+    private long openAnimationStartNanos;
     private float animationScale = 1.0F;
     private boolean dragging;
     private double lastMouseX;
@@ -588,13 +589,31 @@ public final class WorldMapScreen extends Screen {
         this.pixelsPerChunk = camera.pixelsPerChunk();
     }
 
+    /// 按真实经过时间计算开场缩放进度（`0.0` ~ `1.0`），避免依赖 20 TPS 的客户端 tick 或单帧增量。
+    static float openAnimationProgress(long elapsedNanos) {
+        if (elapsedNanos <= 0L) {
+            return 0.0F;
+        }
+        if (elapsedNanos >= OPEN_ANIMATION_DURATION_NANOS) {
+            return 1.0F;
+        }
+        return (float) ((double) elapsedNanos / OPEN_ANIMATION_DURATION_NANOS);
+    }
+
+    /// 计算世界地图开场缩放倍率（`0.8` → `1.0`，三次缓出）。
+    static float openAnimationScale(long elapsedNanos) {
+        float progress = openAnimationProgress(elapsedNanos);
+        float eased = 1.0F - (float) Math.pow(1.0F - progress, 3.0);
+        return 0.8F + 0.2F * eased;
+    }
+
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics) {
         int mouseX = graphics.mouseX();
         int mouseY = graphics.mouseY();
-        float partialTick = graphics.partialTicks();
+        long now = System.nanoTime();
         boolean wasAnimating = this.wasZoomAnimating;
-        this.advanceZoom(System.nanoTime());
+        this.advanceZoom(now);
         boolean animating = this.zoom.isAnimating();
         this.wasZoomAnimating = animating;
         if (animating || wasAnimating) {
@@ -604,10 +623,13 @@ public final class WorldMapScreen extends Screen {
         }
         int viewWidth = width;
         int viewHeight = height;
-        float animationProgress = Math.clamp((this.openAnimationTicks + partialTick)
-                / OPEN_ANIMATION_TICKS, 0.0F, 1.0F);
-        float eased = 1.0F - (float) Math.pow(1.0F - animationProgress, 3.0);
-        float animationScale = 0.8F + 0.2F * eased;
+        if (!this.openAnimationStarted) {
+            this.openAnimationStarted = true;
+            this.openAnimationStartNanos = now;
+        }
+        long openElapsedNanos = now - this.openAnimationStartNanos;
+        float animationProgress = openAnimationProgress(openElapsedNanos);
+        float animationScale = openAnimationScale(openElapsedNanos);
         this.animationScale = animationScale;
         int logicalMouseX = (int) Math.round(this.logicalMouseX(mouseX));
         int logicalMouseY = (int) Math.round(this.logicalMouseY(mouseY));
@@ -717,7 +739,6 @@ public final class WorldMapScreen extends Screen {
         this.structureButton.active = this.craftingHeld == null;
         this.dimensionButton.active = this.craftingHeld == null;
         this.structures.update();
-        this.openAnimationTicks = Math.min(OPEN_ANIMATION_TICKS, this.openAnimationTicks + 1);
         this.canvas.pollOverview();
         if (!this.claimModeActive() && this.middleHeld && !this.wheelOpened && this.isCurrentDimension()
                 && ++this.middleHoldTicks >= MIDDLE_HOLD_TICKS) {
