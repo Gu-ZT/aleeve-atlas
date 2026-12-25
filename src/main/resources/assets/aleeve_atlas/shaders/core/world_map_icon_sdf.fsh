@@ -26,11 +26,11 @@ void main() {
     float strokeMask = smoothstep(-aaStroke, aaStroke, sdStroke);
 
     // 轻微右下投影（限制在当前图块 U 范围内，防止跨图块采样串色）。
-    float tileIndex = floor(texCoord0.x * 6.0);
-    float tileMinU = tileIndex / 6.0;
-    float tileMaxU = (tileIndex + 1.0) / 6.0;
+    float tileIndex = floor(texCoord0.x * 8.0);
+    float tileMinU = tileIndex / 8.0;
+    float tileMaxU = (tileIndex + 1.0) / 8.0;
     vec2 shadowUv = vec2(
-        clamp(texCoord0.x - 0.025 / 6.0, tileMinU, tileMaxU),
+        clamp(texCoord0.x - 0.025 / 8.0, tileMinU, tileMaxU),
         clamp(texCoord0.y - 0.025, 0.0, 1.0)
     );
     float sdShadow = texture(Sampler0, shadowUv).r - 0.5;

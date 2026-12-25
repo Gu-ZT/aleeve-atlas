@@ -140,7 +140,10 @@ public final class WorldMapScreen extends Screen {
     private Button structureButton;
     private Button dimensionButton;
     private Button toggle25DButton;
-    private Button claimModeButton;
+    private WorldMapIconButton claimModeButton;
+    private final List<WorldMapIconButton> toolbarButtons = new ArrayList<>();
+    private @Nullable Boolean lastClaimTooltipActive;
+    private @Nullable Component lastClaimTooltipLabel;
     private boolean claimMode;
     private WorldMapChunkClaimProvider.@Nullable ClaimGesture claimDragGesture;
     private final Set<ChunkPos> claimSelection = new LinkedHashSet<>();
@@ -177,12 +180,6 @@ public final class WorldMapScreen extends Screen {
         this.refreshCanvas();
         this.addToolbarButtons();
         this.addCartographyButtons();
-        this.claimModeButton = addRenderableWidget(Button.builder(
-                        Component.translatable("aleeve_atlas.screen.world_map.claim_mode_exit"),
-                        b -> this.setClaimMode(!this.claimModeActive()))
-                .bounds(6, 6, 72, 20)
-                .tooltip(Tooltip.create(Component.translatable("aleeve_atlas.screen.world_map.claim_mode_tip")))
-                .build());
         this.updateClaimModeButton();
         this.structures.init(this.width, this.height, this::addRenderableWidget);
         active = this;
@@ -390,41 +387,77 @@ public final class WorldMapScreen extends Screen {
         this.claimModeButton.setVisible(visible);
         this.claimModeButton.active = visible && this.craftingHeld == null;
         if (visible) {
-            Component label = this.claimMode
+            boolean active = this.claimMode;
+            Component label = active
                     ? Component.translatable("aleeve_atlas.screen.world_map.claim_mode_exit")
                     : provider.buttonLabel();
-            this.claimModeButton.setMessage(label);
-            int claimX = 6;
-            int rightEdge = this.width - 6;
-            if (this.craftButton != null && this.craftButton.isVisible()) {
-                rightEdge = Math.min(rightEdge, this.craftButton.getX() - 6);
+            if (!Boolean.valueOf(active).equals(this.lastClaimTooltipActive)
+                    || !label.equals(this.lastClaimTooltipLabel)) {
+                this.lastClaimTooltipActive = active;
+                this.lastClaimTooltipLabel = label;
+                this.claimModeButton.setMessage(label);
+                Component tooltip = active
+                        ? label
+                        : label.copy().append("\n")
+                                .append(Component.translatable("aleeve_atlas.screen.world_map.claim_mode_tip"));
+                this.claimModeButton.setTooltip(Tooltip.create(tooltip));
             }
-            if (this.importButton != null && this.importButton.isVisible()) {
-                rightEdge = Math.min(rightEdge, this.importButton.getX() - 6);
-            }
-            int available = rightEdge - claimX;
-            if (!this.claimMode && available < 20) {
-                this.claimModeButton.setVisible(false);
-                this.claimModeButton.active = false;
-                return;
-            }
-            int desiredWidth = Math.max(44, Math.min(84, this.font.width(label) + 12));
-            int claimWidth = Math.max(20, Math.min(desiredWidth, available));
-            this.claimModeButton.setX(claimX);
-            this.claimModeButton.setWidth(claimWidth);
         }
     }
 
-    /// 右下角竖排工具栏（自上而下：查看结构、维度切换、配置、路径点、分享给队伍、切换 2.5D / 2D）。
+    static int[] toolbarStartYs(int screenHeight, boolean hasClaimButton) {
+        int step = WorldMapIconButton.SIZE + WorldMapIconButton.GAP;
+        int baseHeight = 6 * WorldMapIconButton.SIZE + 5 * WorldMapIconButton.GAP;
+        int preferredBaseY = screenHeight - WorldMapIconButton.SCREEN_MARGIN - baseHeight;
+        if (preferredBaseY - step >= WorldMapIconButton.SCREEN_MARGIN) {
+            return new int[] { preferredBaseY - step, preferredBaseY };
+        }
+        if (hasClaimButton) {
+            return new int[] { WorldMapIconButton.SCREEN_MARGIN, WorldMapIconButton.SCREEN_MARGIN + step };
+        }
+        return new int[] {
+                WorldMapIconButton.SCREEN_MARGIN,
+                Math.max(WorldMapIconButton.SCREEN_MARGIN, preferredBaseY)
+        };
+    }
+
+    private boolean isOverToolbar(double mouseX, double mouseY) {
+        for (WorldMapIconButton button : this.toolbarButtons) {
+            if (button.isVisible()
+                    && mouseX >= button.getX()
+                    && mouseX < button.getX() + button.getWidth()
+                    && mouseY >= button.getY()
+                    && mouseY < button.getY() + button.getHeight()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// 右下角竖排工具栏（自上而下：领地声明模式、查看结构、维度切换、配置、路径点、分享给队伍、切换 2.5D / 2D）。
     private void addToolbarButtons() {
-        int count = 6;
+        this.toolbarButtons.clear();
+        this.lastClaimTooltipActive = null;
+        this.lastClaimTooltipLabel = null;
         int step = WorldMapIconButton.SIZE + WorldMapIconButton.GAP;
         int x = this.width - WorldMapIconButton.SCREEN_MARGIN - WorldMapIconButton.SIZE;
-        int totalHeight = count * WorldMapIconButton.SIZE + (count - 1) * WorldMapIconButton.GAP;
-        int startY = Math.max(WorldMapIconButton.SCREEN_MARGIN,
-                this.height - WorldMapIconButton.SCREEN_MARGIN - totalHeight);
+        boolean hasClaimButton = WorldMapClaimModeApi.activeProvider() != null;
+        int[] ys = toolbarStartYs(this.height, hasClaimButton);
+        int claimY = ys[0];
+        int startY = ys[1];
 
-        this.structureButton = addRenderableWidget(new WorldMapIconButton(
+        this.claimModeButton = addRenderableWidget(new WorldMapIconButton(
+                x, claimY,
+                () -> this.claimModeActive()
+                        ? WorldMapIconButton.Icon.CLAIM_MODE_EXIT
+                        : WorldMapIconButton.Icon.CLAIM_MODE,
+                Component.translatable("aleeve_atlas.screen.world_map.claim_mode_exit"),
+                Tooltip.create(Component.translatable("aleeve_atlas.screen.world_map.claim_mode_tip")),
+                b -> this.setClaimMode(!this.claimModeActive()),
+                this::claimModeActive));
+        this.toolbarButtons.add(this.claimModeButton);
+
+        WorldMapIconButton structuresBtn = addRenderableWidget(new WorldMapIconButton(
                 x, startY,
                 WorldMapIconButton.Icon.STRUCTURES,
                 ClientStructureSearch.text("title"),
@@ -436,8 +469,10 @@ public final class WorldMapScreen extends Screen {
                     this.structures.toggle();
                 },
                 this.structures::open));
+        this.structureButton = structuresBtn;
+        this.toolbarButtons.add(structuresBtn);
 
-        this.dimensionButton = addRenderableWidget(new WorldMapIconButton(
+        WorldMapIconButton dimensionBtn = addRenderableWidget(new WorldMapIconButton(
                 x, startY + step,
                 WorldMapIconButton.Icon.DIMENSION,
                 WorldMapDimensions.displayName(this.viewedDimension),
@@ -452,22 +487,24 @@ public final class WorldMapScreen extends Screen {
                     this.dimensionMenuOpen = !this.dimensionMenuOpen;
                 },
                 () -> this.dimensionMenuOpen));
+        this.dimensionButton = dimensionBtn;
+        this.toolbarButtons.add(dimensionBtn);
 
-        addRenderableWidget(new WorldMapIconButton(
+        this.toolbarButtons.add(addRenderableWidget(new WorldMapIconButton(
                 x, startY + step * 2,
                 WorldMapIconButton.Icon.CONFIG,
                 Component.translatable("aleeve_atlas.screen.world_map.client_config"),
                 Tooltip.create(Component.translatable("aleeve_atlas.screen.world_map.client_config")),
                 b -> this.openClientConfig(),
-                () -> false));
+                () -> false)));
 
-        addRenderableWidget(new WorldMapIconButton(
+        this.toolbarButtons.add(addRenderableWidget(new WorldMapIconButton(
                 x, startY + step * 3,
                 WorldMapIconButton.Icon.WAYPOINTS,
                 Component.translatable("aleeve_atlas.screen.waypoint_list"),
                 Tooltip.create(Component.translatable("aleeve_atlas.screen.waypoint_list")),
                 b -> Minecraft.getInstance().gui.setScreen(new WaypointListScreen(this, this.viewedDimension)),
-                () -> false));
+                () -> false)));
         boolean synchronizedMode = AtlasSession.synchronizedMode();
         WorldMapIconButton share = new WorldMapIconButton(
                 x, startY + step * 4,
@@ -479,15 +516,17 @@ public final class WorldMapScreen extends Screen {
                 b -> this.shareVisibleWaypoints(),
                 () -> false);
         share.active = synchronizedMode;
-        addRenderableWidget(share);
+        this.toolbarButtons.add(addRenderableWidget(share));
 
-        this.toggle25DButton = addRenderableWidget(new WorldMapIconButton(
+        WorldMapIconButton toggleBtn = addRenderableWidget(new WorldMapIconButton(
                 x, startY + step * 5,
                 WorldMapIconButton.Icon.TOGGLE_25D,
                 Component.translatable("aleeve_atlas.screen.world_map.toggle_25d"),
                 this.toggle25DTooltip(),
                 b -> this.toggle25DMode(),
                 () -> AtlasClientConfigs.CONFIG.map.enable25D));
+        this.toggle25DButton = toggleBtn;
+        this.toolbarButtons.add(toggleBtn);
     }
 
     private Tooltip dimensionButtonTooltip() {
@@ -1026,7 +1065,7 @@ public final class WorldMapScreen extends Screen {
                 this.drawChunkBox(graphics, left, top, right, bottom, fill, border);
             }
         }
-        if (mouseY > 30 && this.contextMenu == null && !this.dimensionMenuOpen
+        if (!this.isOverToolbar(mouseX, mouseY) && this.contextMenu == null && !this.dimensionMenuOpen
                 && !this.structures.contains(mouseX, mouseY)) {
             ChunkPos hovered = this.chunkAtScreen(mouseX, mouseY);
             if (hovered != null) {
@@ -1079,7 +1118,7 @@ public final class WorldMapScreen extends Screen {
                 int maxTextWidth = Math.max(1, boxWidth - 10);
                 int boxHeight = lines.size() * 10 + 6;
                 int x = 6;
-                int y = 32;
+                int y = 6;
                 graphics.fill(x, y, x + boxWidth, y + boxHeight, 0xC8101010);
                 graphics.fill(x, y, x + boxWidth, y + 1, 0x80AAAAAA);
                 graphics.fill(x, y + boxHeight - 1, x + boxWidth, y + boxHeight, 0x80AAAAAA);
@@ -1525,7 +1564,7 @@ public final class WorldMapScreen extends Screen {
                 this.lastMouseY = event.y();
                 return true;
             }
-            if (event.y() <= 30) {
+            if (this.isOverToolbar(event.x(), event.y())) {
                 return true;
             }
             if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
