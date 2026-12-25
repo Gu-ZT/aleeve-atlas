@@ -47,7 +47,7 @@ public final class ChunkOverlayRenderer {
 
     public static void renderOnMinimap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             MinimapLayout layout, boolean circular) {
-        if (!config.map.showChunkGrid && !config.map.showSlimeChunks) {
+        if (layout.isometric() || (!config.map.showChunkGrid && !config.map.showSlimeChunks)) {
             return;
         }
         Long seed = config.map.showSlimeChunks ? SlimeChunkTracker.currentSeed() : null;
