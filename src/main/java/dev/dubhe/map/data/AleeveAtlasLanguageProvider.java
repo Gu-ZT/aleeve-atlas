@@ -205,6 +205,7 @@ public class AleeveAtlasLanguageProvider extends LanguageProvider {
         add("aleeve_atlas.screen.world_map.claim_mode_tip", "Toggle chunk claiming mode");
         add("aleeve_atlas.screen.world_map.claim_help",
                 "Left/Drag: Claim · Right/Drag: Unclaim · Shift+L/R: Force-load · Middle/Alt+Drag: Pan · Esc: Exit");
+        add("aleeve_atlas.screen.inventory.open_world_map", "Open World Map");
         add("aleeve_atlas.ping.type.general", "General");
         add("aleeve_atlas.ping.type.danger", "Danger");
         add("aleeve_atlas.ping.type.warning", "Warning");

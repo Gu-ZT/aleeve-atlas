@@ -96,6 +96,9 @@ public class AtlasClientConfig {
         @Comment("Pause singleplayer while the world map is open. Multiplayer and open-to-LAN worlds keep running.")
         public boolean pauseGame = false;
 
+        @Comment("Show a quick-access World Map button in the top-left corner of the player inventory.")
+        public boolean showInventoryButton = true;
+
         @Comment("Corner used by the world map compass.")
         public CompassPosition compassPosition = CompassPosition.BOTTOM_RIGHT;
 

@@ -467,5 +467,8 @@
   "anvillib.configuration.enum.dev.dubhe.map.config.radar_name_display_override.hold_player_list": "按住玩家列表键时显示",
   "anvillib.configuration.enum.dev.dubhe.map.config.waypoint_label_display.always": "始终显示",
   "anvillib.configuration.enum.dev.dubhe.map.config.waypoint_label_display.looking_at": "仅指向时显示",
-  "anvillib.configuration.enum.dev.dubhe.map.config.waypoint_label_display.off": "隐藏"
+  "anvillib.configuration.enum.dev.dubhe.map.config.waypoint_label_display.off": "隐藏",
+  "aleeve_atlas.screen.inventory.open_world_map": "打开世界地图",
+  "aleeve_atlas.configuration.world_map.show_inventory_button": "显示背包快捷按钮",
+  "aleeve_atlas.configuration.world_map.show_inventory_button.tooltip": "在玩家背包界面左上角显示打开世界地图的快捷按钮。"
 }
