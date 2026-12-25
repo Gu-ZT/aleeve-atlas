@@ -4,6 +4,8 @@ import dev.dubhe.map.config.MapColorScheme;
 import dev.dubhe.map.config.AtlasClientConfigs;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.Level;
@@ -12,8 +14,19 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.material.MapColor;
 
+import java.lang.ref.WeakReference;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
 /// 按当前配色方案把方块状态色板解析为地图像素颜色。
 public final class ChunkColorizer {
+    private static volatile BiomeLookupCache biomeCache;
+
+    private record BiomeLookupCache(WeakReference<RegistryAccess> accessRef,
+            Registry<Biome> registry,
+            ConcurrentHashMap<String, Optional<Holder<Biome>>> entries) {
+    }
+
     private ChunkColorizer() {
     }
 
@@ -55,11 +68,21 @@ public final class ChunkColorizer {
         if (level == null || biomeId == null || biomeId.isEmpty()) {
             return null;
         }
-        Identifier id = Identifier.tryParse(biomeId);
-        if (id == null) {
-            return null;
+        RegistryAccess access = level.registryAccess();
+        BiomeLookupCache cache = biomeCache;
+        if (cache == null || cache.accessRef().get() != access) {
+            cache = new BiomeLookupCache(new WeakReference<>(access),
+                    access.lookupOrThrow(Registries.BIOME), new ConcurrentHashMap<>());
+            biomeCache = cache;
         }
-        return level.registryAccess().lookupOrThrow(Registries.BIOME).get(id).orElse(null);
+        Registry<Biome> registry = cache.registry();
+        return cache.entries().computeIfAbsent(biomeId, key -> {
+            Identifier id = Identifier.tryParse(key);
+            if (id == null) {
+                return Optional.empty();
+            }
+            return registry.get(id).map(holder -> (Holder<Biome>) holder);
+        }).orElse(null);
     }
 
     private static int caveShade(ChunkMapData data, ChunkMapData.PixelState pixel, int height, int color) {

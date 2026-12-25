@@ -67,7 +67,10 @@ public final class IsoMinimapTexture {
             this.resources = TextureResources.from2dImage(
                     () -> "aleeve_atlas minimap 2.5d",
                     this.image,
-                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                    RenderSystem.getSamplerCache().getSampler(
+                            com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+                            FilterMode.LINEAR, FilterMode.NEAREST, false));
         } else {
             this.image.writeToGpuTexture(
                     RenderSystem.getDevice().createCommandEncoder(),

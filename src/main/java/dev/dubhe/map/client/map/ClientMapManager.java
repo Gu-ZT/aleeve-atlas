@@ -29,11 +29,16 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /// 客户端地图数据管理器。
 ///
@@ -42,9 +47,17 @@ import java.util.Set;
 public final class ClientMapManager {
     private static final Logger LOGGER = LoggerFactory.getLogger("aleeve_atlas/clientmap");
     /// 每 tick 最多采样的区块数，避免集中采样造成掉帧。
-    private static final int SAMPLES_PER_TICK = 6;
+    private static final int SAMPLES_PER_TICK = 4;
     /// 每 tick 最多捕获的 2.5D 壳层区块数。
-    private static final int ISO_SAMPLES_PER_TICK = 4;
+    private static final int ISO_SAMPLES_PER_TICK = 3;
+    /// 每 tick 采样与 2.5D 壳层捕获的软时间预算（纳秒），超出后推迟到下一 tick。
+    private static final long TICK_SAMPLE_BUDGET_NS = 2_000_000L;
+    /// 后台磁盘写盘单线程执行器，避免周期性 GZIP 压缩阻塞客户端渲染线程。
+    private static final ExecutorService FLUSH_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "aleeve-atlas-flush");
+        t.setDaemon(true);
+        return t;
+    });
     /// 小地图采样半径，额外覆盖方形旋转所需的对角线范围。
     public static final int VIEW_CHUNK_RADIUS = 6;
     /// 待重新采样的区块：方块变更时由 {@code ClientLevelMixin} 标记。
@@ -60,6 +73,8 @@ public final class ClientMapManager {
 
     private final MapTexture texture = new MapTexture(AleeveAtlas.id("minimap"));
     private final IsoTileManager isoTiles = new IsoTileManager();
+    /// 跨维度世界地图专用的 2.5D 瓦片管理器，与当前维度小地图隔离，避免两个维度的瓦片混拼。
+    private final IsoTileManager crossDimIsoTiles = new IsoTileManager();
     private final Map<String, MapDimensionCache> caches = new HashMap<>();
     private final Map<String, IsoDimensionCache> isoCaches = new HashMap<>();
     private final Map<String, MapDimensionCache> externalCaveCaches = new HashMap<>();
@@ -75,16 +90,41 @@ public final class ClientMapManager {
     private final CaveMode.Tracker caveTracker = new CaveMode.Tracker();
     private long mappingTicks;
     private boolean depthShading = true;
+    private final AtomicBoolean flushInFlight = new AtomicBoolean();
 
     public MapSlice displaySlice() { return this.displaySlice; }
 
-    /// 当前小地图是否处于 2.5D 渲染模式（开启 2.5D 且非洞穴模式）。
+    /// 当前地图是否处于 2.5D 渲染模式（开启 2.5D、非洞穴模式，且未位于下界等带天花板维度的顶棚下方）。
     public boolean is25DActive() {
-        return AtlasClientConfigs.CONFIG.map.enable25D && !this.displaySlice.cave();
+        if (!AtlasClientConfigs.CONFIG.map.enable25D || this.displaySlice.cave()) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft.level == null || minecraft.player == null
+                || !CaveMode.isUnderDimensionCeiling(minecraft.level, minecraft.player.blockPosition());
     }
 
     public IsoTileManager isoTiles() {
         return this.isoTiles;
+    }
+
+    /// 返回指定维度对应的 2.5D 瓦片管理器：当前维度与小地图共享缓存，跨维度使用独立实例防止串维度拼图。
+    public IsoTileManager isoTilesFor(ResourceKey<Level> dimension) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (dimension != null && minecraft.level != null && dimension.equals(minecraft.level.dimension())) {
+            return this.isoTiles;
+        }
+        return this.crossDimIsoTiles;
+    }
+
+    public void invalidateIsoChunk(String dimensionId, int chunkX, int chunkZ, int minY, int maxY) {
+        String suffix = "/" + dimensionId;
+        if (this.isoTiles.activeDimensionKey().endsWith(suffix)) {
+            this.isoTiles.invalidateChunk(chunkX, chunkZ, minY, maxY);
+        }
+        if (this.crossDimIsoTiles.activeDimensionKey().endsWith(suffix)) {
+            this.crossDimIsoTiles.invalidateChunk(chunkX, chunkZ, minY, maxY);
+        }
     }
 
     /// 显示层与同步地表缓存分离，洞穴数据不能通过现有地表协议覆盖队友的地表图。
@@ -145,6 +185,7 @@ public final class ClientMapManager {
     public void onResourceReload() {
         this.textureRegistered = false;
         this.isoTiles.onResourceReload();
+        this.crossDimIsoTiles.onResourceReload();
     }
 
     /// 标记某区块需要重新采样。
@@ -222,14 +263,18 @@ public final class ClientMapManager {
             }
         }
         this.texture.setCaveMode(caveMode);
-        this.texture.setImportedStore(dev.dubhe.map.client.cartography.ClientCartography.currentStore());
-        this.texture.centerOn(minecraft.player.getX(), minecraft.player.getZ());
+        boolean active25D = this.is25DActive();
+        if (!active25D) {
+            this.texture.setImportedStore(dev.dubhe.map.client.cartography.ClientCartography.currentStore());
+            this.texture.centerOn(minecraft.player.getX(), minecraft.player.getZ());
+        }
         MapDimensionCache activeCache = caveMode ? this.caveCache : cache;
 
         // 方块变更后保留受影响区块的旧图像，直到新的采样成功完成。
         // 主线程直接查询当前范围，避免每 tick 复制全部历史标记。
         DirtyChunks dirtyChunks = caveMode ? DIRTY_CAVE_CHUNKS : DIRTY_SURFACE_CHUNKS;
 
+        long sampleDeadline = System.nanoTime() + TICK_SAMPLE_BUDGET_NS;
         int sampled = 0;
         int radius = VIEW_CHUNK_RADIUS;
         for (int ring = 0; ring <= radius && sampled < SAMPLES_PER_TICK; ring++) {
@@ -244,7 +289,12 @@ public final class ClientMapManager {
                     Optional<ChunkMapData> existing = activeCache.get(chunkX, chunkZ);
                     if (existing.isPresent() && existing.get().slice().equals(nextSlice) && !dirtyChunks.contains(chunkKey)) {
                         dev.dubhe.map.client.structure.ClientStructures.sampled(chunkX, chunkZ);
-                        this.texture.putChunk(existing.get());
+                        if (!active25D) {
+                            this.texture.putChunk(existing.get());
+                        }
+                        continue;
+                    }
+                    if (sampled > 0 && System.nanoTime() >= sampleDeadline) {
                         continue;
                     }
                     ChunkMapData sampledData = ChunkMapSampler.sample(level,
@@ -260,7 +310,9 @@ public final class ClientMapManager {
                         cache.put(sampledData);
                     }
                     dirtyChunks.sampled(chunkKey);
-                    this.texture.putChunk(sampledData);
+                    if (!active25D) {
+                        this.texture.putChunk(sampledData);
+                    }
                     dev.dubhe.map.client.structure.ClientStructures.sampled(chunkX, chunkZ);
                     sampled++;
                 }
@@ -268,10 +320,12 @@ public final class ClientMapManager {
         }
 
         // 2.5D 地表壳层捕获：无论本地当前是否开启 2.5D 渲染，地表探索始终采集 3D 壳层，
-        // 确保双端同步时 2D 与 2.5D 地图始终保持一致，且本地切换 2.5D 时立即可用。
+        // 覆盖客户端当前已加载的视距范围（上限 12 区块），确保远处建筑与树冠也能获得真实 3D 壳层。
         if (!caveMode) {
+            int isoRadius = Math.min(12, Math.max(radius, minecraft.options.getEffectiveRenderDistance()));
             int isoSampled = 0;
-            for (int ring = 0; ring <= radius && isoSampled < ISO_SAMPLES_PER_TICK; ring++) {
+            outerIso:
+            for (int ring = 0; ring <= isoRadius && isoSampled < ISO_SAMPLES_PER_TICK; ring++) {
                 for (int dx = -ring; dx <= ring && isoSampled < ISO_SAMPLES_PER_TICK; dx++) {
                     for (int dz = -ring; dz <= ring && isoSampled < ISO_SAMPLES_PER_TICK; dz++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
@@ -282,6 +336,9 @@ public final class ClientMapManager {
                         long chunkKey = ChunkPos.pack(chunkX, chunkZ);
                         if (isoCache.get(chunkX, chunkZ).isPresent() && !DIRTY_ISO_CHUNKS.contains(chunkKey)) {
                             continue;
+                        }
+                        if (isoSampled > 0 && System.nanoTime() >= sampleDeadline) {
+                            break outerIso;
                         }
                         IsoChunkShell shell = IsoChunkShell.capture(level, new ChunkPos(chunkX, chunkZ));
                         if (shell == null) {
@@ -294,7 +351,8 @@ public final class ClientMapManager {
                     }
                 }
             }
-            if (AtlasClientConfigs.CONFIG.map.enable25D) {
+            if (active25D) {
+                this.isoTiles.switchDimension(serverKey + "/" + level.dimension().identifier());
                 this.isoTiles.updateMinimap(
                         IsoProjection.u(minecraft.player.getX()),
                         IsoProjection.v(minecraft.player.getY(), minecraft.player.getZ()),
@@ -303,7 +361,9 @@ public final class ClientMapManager {
         }
 
         // 合并本 tick 的像素改动，只上传一次纹理。
-        this.texture.flushDirty();
+        if (!active25D) {
+            this.texture.flushDirty();
+        }
         if (sampled > 0 || schemeChanged || sliceChanged) {
             WorldMapScreen.onMapDataChanged();
         }
@@ -318,6 +378,7 @@ public final class ClientMapManager {
     public void releaseTexture() {
         this.texture.close();
         this.isoTiles.close();
+        this.crossDimIsoTiles.close();
     }
 
     public MapTexture texture() {
@@ -380,6 +441,33 @@ public final class ClientMapManager {
                 || (sameWorld && this.caveCache != null && this.caveCache.get(chunkX, chunkZ).isPresent());
     }
 
+    /// 异步写入脏区域文件；若已有后台写盘在进行中则跳过本次调度，避免任务堆积。
+    public void flushAsync() {
+        if (!this.flushInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        List<MapDimensionCache> mapCaches = new ArrayList<>(this.caches.values());
+        mapCaches.addAll(this.externalCaveCaches.values());
+        if (this.caveCache != null) {
+            mapCaches.add(this.caveCache);
+        }
+        List<IsoDimensionCache> isoSnapshots = new ArrayList<>(this.isoCaches.values());
+        FLUSH_EXECUTOR.execute(() -> {
+            try {
+                for (MapDimensionCache cache : mapCaches) {
+                    cache.flush();
+                }
+                for (IsoDimensionCache isoCache : isoSnapshots) {
+                    isoCache.flush();
+                }
+            } catch (Exception e) {
+                LOGGER.warn("Background map cache flush failed", e);
+            } finally {
+                this.flushInFlight.set(false);
+            }
+        });
+    }
+
     public void flush() {
         for (MapDimensionCache cache : this.caches.values()) {
             cache.flush();
@@ -421,6 +509,7 @@ public final class ClientMapManager {
         DIRTY_ISO_CHUNKS.clear();
         this.texture.clearAll();
         this.isoTiles.clearAll();
+        this.crossDimIsoTiles.clearAll();
     }
 
     private MapDimensionCache cacheFor(Minecraft minecraft, String serverKey, ResourceKey<Level> dimension) {

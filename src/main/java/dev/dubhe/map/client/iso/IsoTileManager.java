@@ -75,7 +75,10 @@ public final class IsoTileManager {
                 this.resources = TextureResources.from2dImage(
                         () -> "aleeve_atlas iso tile",
                         this.image,
-                        RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                        RenderSystem.getSamplerCache().getSampler(
+                                com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+                                com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+                                FilterMode.LINEAR, FilterMode.NEAREST, false));
             } else {
                 this.image.writeToGpuTexture(
                         RenderSystem.getDevice().createCommandEncoder(),
@@ -113,8 +116,12 @@ public final class IsoTileManager {
     private final Set<Long> inFlight = new HashSet<>();
     private final Set<Long> stale = new HashSet<>();
     private final ConcurrentLinkedQueue<CompletedBake> completed = new ConcurrentLinkedQueue<>();
+    private static final AtomicInteger TEXTURE_SEQ = new AtomicInteger();
     private final IsoMinimapTexture minimapTexture = new IsoMinimapTexture(IsoMinimapTexture.defaultId());
-    private int textureSeq;
+
+    public String activeDimensionKey() {
+        return this.activeDimensionKey;
+    }
 
     public IsoMinimapTexture minimapTexture() {
         return this.minimapTexture;
@@ -251,7 +258,7 @@ public final class IsoTileManager {
         }
         GpuTile gpu = this.gpuTiles.get(key);
         if (gpu == null) {
-            gpu = new GpuTile(AleeveAtlas.id("iso_tile_" + (++this.textureSeq)));
+            gpu = new GpuTile(AleeveAtlas.id("iso_tile_" + TEXTURE_SEQ.incrementAndGet()));
             gpu.upload(cpu);
             this.gpuTiles.put(key, gpu);
             this.evictGpuTiles();

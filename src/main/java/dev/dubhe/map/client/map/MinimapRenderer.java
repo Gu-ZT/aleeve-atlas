@@ -92,8 +92,10 @@ public final class MinimapRenderer {
             graphics.pose().translate(-centerX, -centerY);
         }
 
-        TerritoryRenderer.renderOnMinimap(graphics, layout, circular);
-        ChunkOverlayRenderer.renderOnMinimap(graphics, config, layout, circular);
+        if (!isometric) {
+            TerritoryRenderer.renderOnMinimap(graphics, layout, circular);
+            ChunkOverlayRenderer.renderOnMinimap(graphics, config, layout, circular);
+        }
         graphics.pose().popMatrix();
 
         // 标记位置随地图旋转，图标与文字在屏幕坐标中保持正向。
@@ -110,7 +112,9 @@ public final class MinimapRenderer {
                 PlayerIndicatorRenderer.minimapScale(layout));
 
         CompassRenderer.renderOnMinimap(graphics, layout, rotationDegrees);
-        TerritoryRenderer.renderLabelsOnMinimap(graphics, layout, circular, rotationDegrees);
+        if (!isometric) {
+            TerritoryRenderer.renderLabelsOnMinimap(graphics, layout, circular, rotationDegrees);
+        }
         if (!MinimapLayout.focused(minecraft)) {
             drawInfo(graphics, config, minecraft, size, x, y);
         }

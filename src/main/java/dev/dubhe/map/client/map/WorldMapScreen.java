@@ -28,6 +28,7 @@ import dev.dubhe.map.client.waypoint.WaypointListScreen;
 import dev.dubhe.map.client.waypoint.WaypointRenderer;
 import dev.dubhe.map.config.AtlasClientConfigs;
 import dev.dubhe.map.config.WaypointSendPolicy;
+import dev.dubhe.map.map.CaveMode;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
 import dev.dubhe.map.ping.ClientPings;
@@ -128,6 +129,7 @@ public final class WorldMapScreen extends Screen {
             () -> this.viewedDimension);
     private Button structureButton;
     private Button dimensionButton;
+    private Button toggle25DButton;
     private boolean dimensionMenuOpen;
     private List<ResourceKey<Level>> availableDimensions = List.of();
     private @org.jspecify.annotations.Nullable StructureRecord hoveredStructure;
@@ -152,29 +154,8 @@ public final class WorldMapScreen extends Screen {
             this.canvas.register();
         }
         this.refreshCanvas();
-        this.addTeamButtons();
+        this.addToolbarButtons();
         this.addCartographyButtons();
-        int structureWidth = Math.max(20, Math.min(72, (this.width - 42) / 6));
-        this.structureButton = addRenderableWidget(Button.builder(ClientStructureSearch.text("title"), b -> {
-            this.contextMenu = null;
-            this.dimensionMenuOpen = false;
-            this.dragging = false;
-            this.structures.toggle();
-        }).bounds(6, 6, structureWidth, 20).build());
-        int dimensionWidth = Math.max(48, Math.min(88, (this.width - 42) / 6));
-        this.dimensionButton = addRenderableWidget(Button.builder(
-                        WorldMapDimensions.displayName(this.viewedDimension), b -> {
-                            this.contextMenu = null;
-                            this.dragging = false;
-                            if (this.structures.open()) {
-                                this.structures.toggle();
-                            }
-                            this.availableDimensions = this.collectAvailableDimensions();
-                            this.dimensionMenuOpen = !this.dimensionMenuOpen;
-                        })
-                .bounds(6 + structureWidth + 6, 6, dimensionWidth, 20)
-                .tooltip(Tooltip.create(Component.translatable("aleeve_atlas.screen.world_map.dimension_tip")))
-                .build());
         this.structures.init(this.width, this.height, this::addRenderableWidget);
         active = this;
         this.verifyScrollIfRequested();
@@ -235,7 +216,7 @@ public final class WorldMapScreen extends Screen {
 
     private void addCartographyButtons() {
         int buttonWidth = Math.max(20, Math.min(72, (this.width - 42) / 6));
-        int x = this.width - 6 - 4 * buttonWidth - 3 * 6;
+        int x = this.width - 6 - buttonWidth;
         this.importButton = addRenderableWidget(Button.builder(ClientCartography.text("import"),
                 b -> ClientCartography.importMap(this)).bounds(x, 6, buttonWidth, 20).build());
         this.craftButton = addRenderableWidget(Button.builder(ClientCartography.text("craft"), b -> {
@@ -323,33 +304,100 @@ public final class WorldMapScreen extends Screen {
         active = null;
     }
 
-    /// 队伍相关按钮：独立模式下置灰并给出说明。
-    private void addTeamButtons() {
+    /// 右下角竖排工具栏（自上而下：查看结构、维度切换、配置、路径点、分享给队伍、切换 2.5D / 2D）。
+    private void addToolbarButtons() {
+        int count = 6;
+        int step = WorldMapIconButton.SIZE + WorldMapIconButton.GAP;
+        int x = this.width - WorldMapIconButton.SCREEN_MARGIN - WorldMapIconButton.SIZE;
+        int totalHeight = count * WorldMapIconButton.SIZE + (count - 1) * WorldMapIconButton.GAP;
+        int startY = Math.max(WorldMapIconButton.SCREEN_MARGIN,
+                this.height - WorldMapIconButton.SCREEN_MARGIN - totalHeight);
+
+        this.structureButton = addRenderableWidget(new WorldMapIconButton(
+                x, startY,
+                WorldMapIconButton.Icon.STRUCTURES,
+                ClientStructureSearch.text("title"),
+                Tooltip.create(ClientStructureSearch.text("title")),
+                b -> {
+                    this.contextMenu = null;
+                    this.dimensionMenuOpen = false;
+                    this.dragging = false;
+                    this.structures.toggle();
+                },
+                this.structures::open));
+
+        this.dimensionButton = addRenderableWidget(new WorldMapIconButton(
+                x, startY + step,
+                WorldMapIconButton.Icon.DIMENSION,
+                WorldMapDimensions.displayName(this.viewedDimension),
+                this.dimensionButtonTooltip(),
+                b -> {
+                    this.contextMenu = null;
+                    this.dragging = false;
+                    if (this.structures.open()) {
+                        this.structures.toggle();
+                    }
+                    this.availableDimensions = this.collectAvailableDimensions();
+                    this.dimensionMenuOpen = !this.dimensionMenuOpen;
+                },
+                () -> this.dimensionMenuOpen));
+
+        addRenderableWidget(new WorldMapIconButton(
+                x, startY + step * 2,
+                WorldMapIconButton.Icon.CONFIG,
+                Component.translatable("aleeve_atlas.screen.world_map.client_config"),
+                Tooltip.create(Component.translatable("aleeve_atlas.screen.world_map.client_config")),
+                b -> this.openClientConfig(),
+                () -> false));
+
+        addRenderableWidget(new WorldMapIconButton(
+                x, startY + step * 3,
+                WorldMapIconButton.Icon.WAYPOINTS,
+                Component.translatable("aleeve_atlas.screen.waypoint_list"),
+                Tooltip.create(Component.translatable("aleeve_atlas.screen.waypoint_list")),
+                b -> Minecraft.getInstance().gui.setScreen(new WaypointListScreen(this, this.viewedDimension)),
+                () -> false));
+
         boolean synchronizedMode = AtlasSession.synchronizedMode();
-        Component label = Component.translatable("aleeve_atlas.screen.world_map.share_team");
-        int buttonWidth = Math.max(20, Math.min(72, (width - 42) / 6));
-        int buttonHeight = 20;
-        int x = width - buttonWidth - 6;
-        int y = 6;
-        Button share = Button.builder(label, button -> this.shareVisibleWaypoints())
-                .bounds(x, y, buttonWidth, buttonHeight)
-                .tooltip(Tooltip.create(synchronizedMode
+        WorldMapIconButton share = new WorldMapIconButton(
+                x, startY + step * 4,
+                WorldMapIconButton.Icon.SHARE_TEAM,
+                Component.translatable("aleeve_atlas.screen.world_map.share_team"),
+                Tooltip.create(synchronizedMode
                         ? Component.translatable("aleeve_atlas.screen.world_map.share_team.tip")
-                        : Component.translatable(
-                                "aleeve_atlas.message.server_unsupported")))
-                .build();
+                        : Component.translatable("aleeve_atlas.message.server_unsupported")),
+                b -> this.shareVisibleWaypoints(),
+                () -> false);
         share.active = synchronizedMode;
         addRenderableWidget(share);
 
-        // 路径点管理与客户端配置入口，与分享按钮保持 6px 间隔。
-        addRenderableWidget(Button.builder(
-                        Component.translatable("aleeve_atlas.screen.waypoint_list"),
-                        button -> Minecraft.getInstance().gui.setScreen(new WaypointListScreen(this, this.viewedDimension)))
-                .bounds(x - buttonWidth - 6, y, buttonWidth, 20).build());
-        addRenderableWidget(Button.builder(
-                        Component.translatable("aleeve_atlas.screen.world_map.client_config"),
-                        button -> this.openClientConfig())
-                .bounds(x - (buttonWidth + 6) * 2, y, buttonWidth, 20).build());
+        this.toggle25DButton = addRenderableWidget(new WorldMapIconButton(
+                x, startY + step * 5,
+                WorldMapIconButton.Icon.TOGGLE_25D,
+                Component.translatable("aleeve_atlas.screen.world_map.toggle_25d"),
+                this.toggle25DTooltip(),
+                b -> this.toggle25DMode(),
+                () -> AtlasClientConfigs.CONFIG.map.enable25D));
+    }
+
+    private Tooltip dimensionButtonTooltip() {
+        return Tooltip.create(WorldMapDimensions.displayName(this.viewedDimension).copy()
+                .append("\n")
+                .append(Component.translatable("aleeve_atlas.screen.world_map.dimension_tip")));
+    }
+
+    private Tooltip toggle25DTooltip() {
+        return Tooltip.create(Component.translatable(AtlasClientConfigs.CONFIG.map.enable25D
+                ? "aleeve_atlas.screen.world_map.toggle_25d.to_2d"
+                : "aleeve_atlas.screen.world_map.toggle_25d.to_25d"));
+    }
+
+    private void toggle25DMode() {
+        AtlasClientConfigs.CONFIG.map.enable25D = !AtlasClientConfigs.CONFIG.map.enable25D;
+        if (this.toggle25DButton != null) {
+            this.toggle25DButton.setTooltip(this.toggle25DTooltip());
+        }
+        this.refreshCanvas();
     }
 
     /// 打开模组客户端配置，并保留当前世界地图作为返回页。
@@ -806,9 +854,17 @@ public final class WorldMapScreen extends Screen {
         return (alpha << 24) | (rgb & 0xFFFFFF);
     }
 
-    /// 当前世界地图是否以 2.5D 渲染（启用 2.5D 且非洞穴视图）。
+    /// 当前世界地图是否以 2.5D 渲染（启用 2.5D、非洞穴视图，且当前维度未处于带天花板维度的顶棚下方）。
     private boolean is25D() {
-        return AtlasClientConfigs.CONFIG.map.enable25D && !this.caveView;
+        if (!AtlasClientConfigs.CONFIG.map.enable25D || this.caveView) {
+            return false;
+        }
+        if (this.isCurrentDimension() && this.minecraft != null
+                && this.minecraft.level != null && this.minecraft.player != null
+                && CaveMode.isUnderDimensionCeiling(this.minecraft.level, this.minecraft.player.blockPosition())) {
+            return false;
+        }
+        return true;
     }
 
     private double mapToScreenY(double worldY, double worldZ) {
@@ -826,7 +882,7 @@ public final class WorldMapScreen extends Screen {
         if (manager == null || minecraft.level == null) {
             return;
         }
-        var isoTiles = manager.isoTiles();
+        var isoTiles = manager.isoTilesFor(this.viewedDimension);
         String dimKey = dev.dubhe.map.storage.ServerKey.resolveMapCache(minecraft)
                 + "/" + this.viewedDimension.identifier();
         isoTiles.switchDimension(dimKey);
@@ -1021,7 +1077,7 @@ public final class WorldMapScreen extends Screen {
             ClientMapManager manager = AtlasClientMap.manager();
             if (manager != null) {
                 double u = this.screenToWorldX(this.lastMouseX);
-                var hit = manager.isoTiles().pickSurface(u, v);
+                var hit = manager.isoTilesFor(this.viewedDimension).pickSurface(u, v);
                 if (hit != null) {
                     return hit.blockZ() + 0.5;
                 }
@@ -1645,6 +1701,7 @@ public final class WorldMapScreen extends Screen {
         this.importedHighlight = null;
         if (this.dimensionButton != null) {
             this.dimensionButton.setMessage(WorldMapDimensions.displayName(target));
+            this.dimensionButton.setTooltip(this.dimensionButtonTooltip());
         }
         this.updateCartographyButtons();
         if (!this.isCurrentDimension() && AtlasSession.synchronizedMode()) {
@@ -1654,27 +1711,41 @@ public final class WorldMapScreen extends Screen {
         this.refreshCanvas();
     }
 
-    private int dimensionMenuY() {
-        return this.dimensionButton == null ? 28 : this.dimensionButton.getY() + this.dimensionButton.getHeight() + 2;
+    private int dimensionMenuHeight() {
+        return this.availableDimensions.size() * CONTEXT_MENU_ROW_HEIGHT + 4;
     }
 
     private int dimensionMenuWidth() {
-        int x = this.dimensionButton == null ? 84 : this.dimensionButton.getX();
-        int width = this.dimensionButton == null ? 80 : this.dimensionButton.getWidth();
+        int width = 88;
         for (ResourceKey<Level> dimension : this.availableDimensions) {
             width = Math.max(width, this.font.width(this.dimensionLabel(dimension)) + 16);
         }
-        return Math.min(width, Math.max(56, this.width - x - 4));
+        int maxWidth = this.dimensionButton == null ? this.width - 8 : this.dimensionButton.getX() - 8;
+        return Math.min(width, Math.max(56, maxWidth));
+    }
+
+    private int dimensionMenuX() {
+        int menuWidth = this.dimensionMenuWidth();
+        if (this.dimensionButton == null) {
+            return Math.max(4, this.width - menuWidth - WorldMapIconButton.TOOLBAR_RIGHT_INSET);
+        }
+        return Math.max(4, this.dimensionButton.getX() - menuWidth - 4);
+    }
+
+    private int dimensionMenuY() {
+        int menuHeight = this.dimensionMenuHeight();
+        int preferred = this.dimensionButton == null ? 28 : this.dimensionButton.getY();
+        return Math.max(4, Math.min(preferred, this.height - menuHeight - 4));
     }
 
     private boolean dimensionMenuContains(double x, double y) {
         if (!this.dimensionMenuOpen || this.dimensionButton == null || this.availableDimensions.isEmpty()) {
             return false;
         }
-        int menuX = this.dimensionButton.getX();
+        int menuX = this.dimensionMenuX();
         int menuY = this.dimensionMenuY();
         int menuWidth = this.dimensionMenuWidth();
-        int menuHeight = this.availableDimensions.size() * CONTEXT_MENU_ROW_HEIGHT + 4;
+        int menuHeight = this.dimensionMenuHeight();
         return x >= menuX && x < menuX + menuWidth && y >= menuY && y < menuY + menuHeight;
     }
 
@@ -1696,10 +1767,10 @@ public final class WorldMapScreen extends Screen {
         if (!this.dimensionMenuOpen || this.dimensionButton == null || this.availableDimensions.isEmpty()) {
             return;
         }
-        int x = this.dimensionButton.getX();
+        int x = this.dimensionMenuX();
         int y = this.dimensionMenuY();
         int menuWidth = this.dimensionMenuWidth();
-        int menuHeight = this.availableDimensions.size() * CONTEXT_MENU_ROW_HEIGHT + 4;
+        int menuHeight = this.dimensionMenuHeight();
         graphics.fill(x, y, x + menuWidth, y + menuHeight, 0xF0181818);
         graphics.fill(x, y, x + menuWidth, y + 1, 0xFFAAAAAA);
         graphics.fill(x, y + menuHeight - 1, x + menuWidth, y + menuHeight, 0xFFAAAAAA);

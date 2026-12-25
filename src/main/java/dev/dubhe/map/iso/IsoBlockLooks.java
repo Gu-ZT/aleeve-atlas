@@ -180,7 +180,7 @@ public final class IsoBlockLooks {
     }
 
     private byte compute(int id, BlockState state) {
-        if (state.isAir()) {
+        if (state.isAir() || dev.dubhe.map.map.ChunkMapSampler.isIgnoredReplaceablePlant(state)) {
             return AIR;
         }
         this.emission[id] = (byte) Math.clamp(state.getLightEmission(), 0, 15);

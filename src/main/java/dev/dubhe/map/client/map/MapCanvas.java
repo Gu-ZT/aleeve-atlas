@@ -48,10 +48,10 @@ public final class MapCanvas {
     /// 渲染端按画布原点与视野中心的差值补偿采样位置，因此允许画布滞后于视野；
     /// 取 2 区块（32 像素）可把拖拽期间的重建次数降低约一半。
     private static final int RECENTER_THRESHOLD_CHUNKS = 2;
-    /// 未探索区域底色（接近纯黑，保持低干扰）。
-    private static final int UNEXPLORED_BASE_COLOR = 0xFF0A0A0A;
-    /// 未探索区域网格线颜色。
-    private static final int UNEXPLORED_GRID_COLOR = 0xFF1E1E1E;
+    /// 未探索区域底色（全透明，透出世界地图的半透明暗色背景）。
+    private static final int UNEXPLORED_BASE_COLOR = 0x00000000;
+    /// 未探索区域网格线颜色（半透明细网格）。
+    private static final int UNEXPLORED_GRID_COLOR = 0x553A3A3A;
 
     private @Nullable TextureResources resources;
     private final NativeImage image;

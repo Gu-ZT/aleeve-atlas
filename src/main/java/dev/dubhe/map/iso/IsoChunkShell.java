@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
@@ -39,7 +40,7 @@ import java.util.zip.GZIPOutputStream;
 /// 并将六面被不透明实心方块完全包裹的内部方块抹平为石头/末地石，
 /// 既防止矿透视，又显著降低本地存储与客户端转发同步的体积。
 public final class IsoChunkShell {
-    public static final int FORMAT = 1;
+    public static final int FORMAT = 2;
     /// 地表最低可见高度向下额外保留的深度，用于支持水底与挑檐/桥洞渲染。
     private static final int SURFACE_MARGIN = 24;
     private static final int SECTION_BLOCKS = 4096;
@@ -153,14 +154,38 @@ public final class IsoChunkShell {
 
         int minSurfaceY = Integer.MAX_VALUE;
         int maxSurfaceY = Integer.MIN_VALUE;
-        Heightmap motionBlocking = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.MOTION_BLOCKING);
-        Heightmap worldSurface = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE);
-        for (int lz = 0; lz < 16; lz++) {
-            for (int lx = 0; lx < 16; lx++) {
-                int top = Math.max(worldSurface.getFirstAvailable(lx, lz), motionBlocking.getFirstAvailable(lx, lz)) - 1;
-                if (top >= minY) {
-                    maxSurfaceY = Math.max(maxSurfaceY, top);
-                    minSurfaceY = Math.min(minSurfaceY, motionBlocking.getFirstAvailable(lx, lz) - 1);
+        int[] colTop = new int[256];
+        Arrays.fill(colTop, Integer.MIN_VALUE);
+        int remainingCols = 256;
+        // 直接从区块区段自顶向下扫描地表高度，避免客户端未初始化的 Heightmap 返回全空导致回退到 2D 挤出。
+        for (int s = chunkSections.length - 1; s >= 0 && remainingCols > 0; s--) {
+            LevelChunkSection sec = chunkSections[s];
+            if (sec == null || sec.hasOnlyAir()) {
+                continue;
+            }
+            int secBaseY = (levelMinSec + s) << 4;
+            for (int y = 15; y >= 0 && remainingCols > 0; y--) {
+                int worldY = secBaseY + y;
+                for (int lz = 0; lz < 16; lz++) {
+                    int row = lz << 4;
+                    for (int lx = 0; lx < 16; lx++) {
+                        int colIdx = row | lx;
+                        if (colTop[colIdx] != Integer.MIN_VALUE) {
+                            continue;
+                        }
+                        BlockState st = sec.getBlockState(lx, y, lz);
+                        if (st.isAir() || dev.dubhe.map.map.ChunkMapSampler.isIgnoredReplaceablePlant(st)) {
+                            continue;
+                        }
+                        colTop[colIdx] = worldY;
+                        remainingCols--;
+                        if (worldY > maxSurfaceY) {
+                            maxSurfaceY = worldY;
+                        }
+                        if (worldY < minSurfaceY) {
+                            minSurfaceY = worldY;
+                        }
+                    }
                 }
             }
         }
@@ -176,13 +201,14 @@ public final class IsoChunkShell {
         int hiSec = Math.min(levelMinSec + chunkSections.length - 1, Math.floorDiv(topY, 16));
         int secCount = Math.max(0, hiSec - loSec + 1);
 
+        BlockState airState = Blocks.AIR.defaultBlockState();
         BlockState hiddenState = Level.END.equals(level.dimension())
                 ? Blocks.END_STONE.defaultBlockState()
                 : Blocks.STONE.defaultBlockState();
         List<BlockState> palette = new ArrayList<>();
-        Map<BlockState, Short> paletteMap = new HashMap<>();
-        palette.add(Blocks.AIR.defaultBlockState());
-        paletteMap.put(Blocks.AIR.defaultBlockState(), (short) 0);
+        Map<BlockState, Short> paletteMap = new IdentityHashMap<>();
+        palette.add(airState);
+        paletteMap.put(airState, (short) 0);
 
         // 先提取每个区段的原始不透明掩码，用于剔除完全被包裹的内部方块。
         BlockState[][] rawStates = new BlockState[secCount][];
@@ -199,6 +225,14 @@ public final class IsoChunkShell {
                     for (int x = 0; x < 16; x++) {
                         int i = (y << 8) | (z << 4) | x;
                         BlockState st = sec.getBlockState(x, y, z);
+                        if (st.isAir()) {
+                            states[i] = airState;
+                            continue;
+                        }
+                        if (dev.dubhe.map.map.ChunkMapSampler.isIgnoredReplaceablePlant(st)) {
+                            states[i] = airState;
+                            continue;
+                        }
                         states[i] = st;
                         opaque[i] = st.isSolidRender();
                     }
@@ -209,6 +243,8 @@ public final class IsoChunkShell {
         }
 
         short[][] encodedSections = new short[secCount][];
+        BlockState lastState = airState;
+        short lastId = 0;
         for (int s = 0; s < secCount; s++) {
             BlockState[] states = rawStates[s];
             if (states == null) {
@@ -227,11 +263,21 @@ public final class IsoChunkShell {
                         if (opaque[i] && isBuried(s, x, y, z, opaqueMasks)) {
                             st = hiddenState;
                         }
-                        short id = paletteMap.computeIfAbsent(st, key -> {
-                            int next = palette.size();
-                            palette.add(key);
-                            return (short) next;
-                        });
+                        short id;
+                        if (st == lastState) {
+                            id = lastId;
+                        } else {
+                            Short existing = paletteMap.get(st);
+                            if (existing != null) {
+                                id = existing;
+                            } else {
+                                id = (short) palette.size();
+                                palette.add(st);
+                                paletteMap.put(st, id);
+                            }
+                            lastState = st;
+                            lastId = id;
+                        }
                         indices[i] = id;
                         if (first < 0) {
                             first = id;
@@ -259,7 +305,8 @@ public final class IsoChunkShell {
             for (int qx = 0; qx < 4; qx++) {
                 int lx = qx * 4 + 2;
                 int lz = qz * 4 + 2;
-                int sampleY = Math.clamp(worldSurface.getFirstAvailable(lx, lz) - 1, minY, maxWorldY);
+                int rawY = colTop[(lz << 4) | lx];
+                int sampleY = rawY == Integer.MIN_VALUE ? minY : Math.clamp(rawY, minY, maxWorldY);
                 cursor.set(baseX + lx, sampleY, baseZ + lz);
                 Holder<Biome> biome = level.getBiome(cursor);
                 String id = biome.unwrapKey()
@@ -342,6 +389,7 @@ public final class IsoChunkShell {
 
         out.writeShort(this.sections.length);
         int paletteSize = this.blockPalette.size();
+        byte[] byteBuf = null;
         for (short[] sec : this.sections) {
             if (sec.length == 0) {
                 out.writeByte(0);
@@ -350,14 +398,22 @@ public final class IsoChunkShell {
                 out.writeShort(sec[0]);
             } else if (paletteSize <= 256) {
                 out.writeByte(2);
-                for (int i = 0; i < SECTION_BLOCKS; i++) {
-                    out.writeByte(sec[i] & 0xFF);
+                if (byteBuf == null) {
+                    byteBuf = new byte[SECTION_BLOCKS];
                 }
+                for (int i = 0; i < SECTION_BLOCKS; i++) {
+                    byteBuf[i] = (byte) sec[i];
+                }
+                out.write(byteBuf);
             } else {
                 out.writeByte(3);
+                byte[] shortBuf = new byte[SECTION_BLOCKS * 2];
                 for (int i = 0; i < SECTION_BLOCKS; i++) {
-                    out.writeShort(sec[i]);
+                    short v = sec[i];
+                    shortBuf[i << 1] = (byte) (v >>> 8);
+                    shortBuf[(i << 1) | 1] = (byte) v;
                 }
+                out.write(shortBuf);
             }
         }
 

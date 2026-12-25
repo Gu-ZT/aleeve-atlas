@@ -198,6 +198,9 @@ public class AleeveAtlasLanguageProvider extends LanguageProvider {
         add("aleeve_atlas.screen.world_map.dimension_tip", "Switch the dimension displayed on the world map");
         add("aleeve_atlas.screen.world_map.dimension_current", "(Current)");
         add("aleeve_atlas.screen.world_map.dimension_teammates", "(%s teammate(s))");
+        add("aleeve_atlas.screen.world_map.toggle_25d", "Switch 2.5D / 2D");
+        add("aleeve_atlas.screen.world_map.toggle_25d.to_2d", "Current: 2.5D — Click to switch to 2D");
+        add("aleeve_atlas.screen.world_map.toggle_25d.to_25d", "Current: 2D — Click to switch to 2.5D");
         add("aleeve_atlas.ping.type.general", "General");
         add("aleeve_atlas.ping.type.danger", "Danger");
         add("aleeve_atlas.ping.type.warning", "Warning");
