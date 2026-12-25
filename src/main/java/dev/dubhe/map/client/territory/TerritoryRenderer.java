@@ -26,6 +26,11 @@ import java.util.Set;
 /// 仅在领地/非领地交界处描边（内部交界不画线），并按 `zOrder` 决定叠加顺序与边框归属。
 public final class TerritoryRenderer {
     private static final int LABEL_COLOR = 0xFFFFFFFF;
+    private static final double INV_SQRT2 = 1.0 / Math.sqrt(2.0);
+    private static final float MIN_HATCH_CHUNK_SCALE = 4.0F;
+    private static final double MINIMAP_HATCH_SPACING = 5.0;
+    private static final double MINIMAP_HATCH_THICKNESS = 0.85;
+    private static final float MINIMAP_HATCH_ALPHA_FACTOR = 0.45F;
 
     private TerritoryRenderer() {
     }
@@ -142,6 +147,27 @@ public final class TerritoryRenderer {
                     graphics.fill(rect[0], rect[1], rect[2], rect[3], fill);
                 }
                 graphics.pose().popMatrix();
+            }
+        }
+        if (group.hatched() && chunkScale >= MIN_HATCH_CHUNK_SCALE) {
+            int hatch = hatchColor(border, group.themeColorRgb(), MINIMAP_HATCH_ALPHA_FACTOR);
+            for (ChunkPos chunk : chunks) {
+                if (chunk.x() < minChunkX || chunk.x() > maxChunkX
+                        || chunk.z() < minChunkZ || chunk.z() > maxChunkZ) {
+                    continue;
+                }
+                Integer topOrder = topZOrder.get(chunk);
+                if (topOrder != null && topOrder > group.zOrder()) {
+                    continue;
+                }
+                double left = originX + (double) chunkScale * (chunk.x() - refChunkX);
+                double right = originX + (double) chunkScale * (chunk.x() + 1 - refChunkX);
+                double top = originZ + (double) chunkScale * (chunk.z() - refChunkZ);
+                double bottom = originZ + (double) chunkScale * (chunk.z() + 1 - refChunkZ);
+                drawCellHatch(graphics, left, top, right, bottom, chunk.x(), chunk.z(),
+                        left, top, right, bottom,
+                        MINIMAP_HATCH_SPACING, MINIMAP_HATCH_THICKNESS, hatch,
+                        circular, centerX, centerZ, radius);
             }
         }
         // 边框：仅在与非本领地区块交界处绘制，保持与填充相同的亚像素边界。
@@ -332,6 +358,87 @@ public final class TerritoryRenderer {
                         (int) Math.round(screenZ) - 4, LABEL_COLOR, true);
             }
         }
+    }
+
+    /// 在区块矩形内绘制按区块坐标对齐的 45° 斜向条纹（可选圆形裁剪）。
+    public static void drawCellHatch(GuiGraphicsExtractor graphics,
+            double left, double top, double right, double bottom,
+            int chunkX, int chunkZ,
+            double clipLeft, double clipTop, double clipRight, double clipBottom,
+            double spacing, double thickness, int color,
+            boolean circular, double centerX, double centerZ, double radius) {
+        if ((color >>> 24) == 0 || spacing <= 0.0 || thickness <= 0.0) {
+            return;
+        }
+        double cLeft = Math.max(left, clipLeft);
+        double cTop = Math.max(top, clipTop);
+        double cRight = Math.min(right, clipRight);
+        double cBottom = Math.min(bottom, clipBottom);
+        double width = cRight - cLeft;
+        double height = cBottom - cTop;
+        if (width <= 0.0 || height <= 0.0) {
+            return;
+        }
+        double chunkScale = right - left;
+        double half = thickness * 0.5;
+        boolean fullyInsideCircle = !circular;
+        if (circular) {
+            if (radius <= half) {
+                return;
+            }
+            double maxDx = Math.max(Math.abs(cLeft - centerX), Math.abs(cRight - centerX));
+            double maxDz = Math.max(Math.abs(cTop - centerZ), Math.abs(cBottom - centerZ));
+            double innerRadius = radius - half;
+            fullyInsideCircle = maxDx * maxDx + maxDz * maxDz <= innerRadius * innerRadius;
+        }
+        double phase = (chunkX + chunkZ) * chunkScale + (cLeft - left) + (cTop - top);
+        double rem = ((phase % spacing) + spacing) % spacing;
+        double firstOffset = rem == 0.0 ? spacing : spacing - rem;
+        double limit = width + height;
+        double circleR = circular ? Math.max(0.0, radius - half) : 0.0;
+        double circleRSq = circleR * circleR;
+        for (double d = firstOffset; d < limit; d += spacing) {
+            double x1 = Math.max(0.0, d - height);
+            double y1 = d - x1;
+            double y2 = Math.max(0.0, d - width);
+            double x2 = d - y2;
+            double length = (x2 - x1) / INV_SQRT2;
+            double t0 = half;
+            double t1 = length - half;
+            if (!fullyInsideCircle) {
+                double relX = cLeft + x1 - centerX;
+                double relY = cTop + y1 - centerZ;
+                double b = relX * INV_SQRT2 - relY * INV_SQRT2;
+                double c = relX * relX + relY * relY - circleRSq;
+                double disc = b * b - c;
+                if (disc <= 0.0) {
+                    continue;
+                }
+                double root = Math.sqrt(disc);
+                t0 = Math.max(t0, -b - root);
+                t1 = Math.min(t1, -b + root);
+            }
+            double segLen = t1 - t0;
+            if (segLen <= 0.0) {
+                continue;
+            }
+            graphics.pose().pushMatrix();
+            graphics.pose().translate((float) (cLeft + x1), (float) (cTop + y1));
+            graphics.pose().rotate((float) (-Math.PI / 4.0));
+            graphics.pose().translate((float) t0, (float) (-half));
+            graphics.pose().scale((float) segLen, (float) thickness);
+            graphics.fill(0, 0, 1, 1, color);
+            graphics.pose().popMatrix();
+        }
+    }
+
+    /// 由边框色（全透明时回退至主题色）按透明度系数生成斜向条纹颜色。
+    public static int hatchColor(int borderArgb, int themeRgb, float alphaFactor) {
+        int sourceAlpha = (borderArgb >>> 24) & 0xFF;
+        int rgb = sourceAlpha == 0 ? (themeRgb & 0xFFFFFF) : (borderArgb & 0xFFFFFF);
+        int baseAlpha = sourceAlpha == 0 ? 255 : sourceAlpha;
+        int alpha = Math.round(baseAlpha * ConfigBounds.clamp(alphaFactor, 0.0F, 1.0F));
+        return (alpha << 24) | rgb;
     }
 
     /// 主题色 + 填充透明度。
