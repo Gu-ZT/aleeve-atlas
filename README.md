@@ -27,6 +27,7 @@ Build with `./gradlew build` (`gradlew.bat build` on Windows). Gradle resolves A
 
 ## Features
 
+* **2.5D Isometric Rendering**: Enabled by default for both the minimap and fullscreen world map using a fixed south-to-north oblique view (forcing north-lock on the minimap) and vanilla texture colors for visual consistency across resource packs; automatically falls back to 2D in caves, while 2D color schemes (`VANILLA` / `BIOME_SHADE`) remain configurable for 2D views. Inspired by [Diorama](docs/OPEN_SOURCE_SOFTWARE_NOTICE.md).
 * **Customizable Minimap**: Toggle between round or square frames, rotating or north-locked views, and custom zoom levels. Displays coordinates, biome, light level, and in-game time underneath.
 * **Fullscreen World Map**: Pan and zoom smoothly, manage waypoints directly on the canvas, and access client settings straight from the map UI.
 * **Player Indicator**: Choose an antialiased droplet or the vanilla player icon independently for each map, both with a black outline. Both default to the droplet. The minimap indicator scales with its panel; the world map indicator stays at a fixed screen size. The vanilla style supports resource packs.
@@ -63,8 +64,10 @@ For detailed configuration options, check out the [Configuration & Controls Guid
 
 * [Configuration & Controls Guide](docs/CONFIG.md)
 * [Technical Docs & Developer API](docs/TECH.md)
+* [Open Source Software Notice](docs/OPEN_SOURCE_SOFTWARE_NOTICE.md)
 
 ## License
 
 * **Source Code**: Licensed under `LGPL-3.0-only`. See [LICENSE](LICENSE) for details.
 * **Assets** (Textures, models, etc.): All Rights Reserved. See [ASSETS_LICENSE](ASSETS_LICENSE) for details.
+* **Third-Party Notices**: 2.5D rendering and the bundled vanilla color table reference **Diorama** (MIT License). See [Open Source Software Notice](docs/OPEN_SOURCE_SOFTWARE_NOTICE.md).

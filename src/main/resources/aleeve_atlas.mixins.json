@@ -5,7 +5,10 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [],
   "client": [
-    "ClientLevelMixin"
+    "ClientLevelMixin",
+    "ClientChunkCacheMixin",
+    "ClientPacketListenerMixin",
+    "GlCommandEncoderMixin"
   ],
   "injectors": {
     "defaultRequire": 1

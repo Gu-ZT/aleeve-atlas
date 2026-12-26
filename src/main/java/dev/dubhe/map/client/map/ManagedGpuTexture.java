@@ -1,0 +1,83 @@
+package dev.dubhe.map.client.map;
+
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.resources.Identifier;
+
+import java.util.function.Supplier;
+
+/// GPU 纹理资源及其非持有式 `TextureManager` 注册句柄（26.3 等价于 26.4 的 `TextureResources` + `ExternalTextureProvider`）。
+public final class ManagedGpuTexture implements AutoCloseable {
+    private final GpuTexture texture;
+    private final GpuTextureView textureView;
+    private final GpuSampler sampler;
+    private boolean closed;
+
+    public ManagedGpuTexture(GpuTexture texture, GpuTextureView textureView, GpuSampler sampler) {
+        this.texture = texture;
+        this.textureView = textureView;
+        this.sampler = sampler;
+    }
+
+    public static ManagedGpuTexture from2dImage(Supplier<String> label, NativeImage image, GpuSampler sampler) {
+        var device = RenderSystem.getDevice();
+        var texture = device.createTexture(label,
+                GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                GpuFormat.RGBA8_UNORM, image.getWidth(), image.getHeight(), 1, 1);
+        device.createCommandEncoder().writeToTexture(texture, image);
+        return new ManagedGpuTexture(texture, device.createTextureView(texture), sampler);
+    }
+
+    public GpuTexture texture() {
+        return this.texture;
+    }
+
+    public GpuTextureView textureView() {
+        return this.textureView;
+    }
+
+    public GpuSampler sampler() {
+        return this.sampler;
+    }
+
+    public void register(Identifier id) {
+        Minecraft.getInstance().getTextureManager().register(id, new NonOwningHandle(
+                this.texture, this.textureView, this.sampler));
+    }
+
+    public void upload(NativeImage image) {
+        if (!this.closed) {
+            RenderSystem.getDevice().createCommandEncoder().writeToTexture(this.texture, image);
+        }
+    }
+
+    @Override
+    public void close() {
+        if (this.closed) {
+            return;
+        }
+        this.closed = true;
+        this.textureView.close();
+        this.texture.close();
+    }
+
+    private static final class NonOwningHandle extends AbstractTexture {
+        NonOwningHandle(GpuTexture texture, GpuTextureView textureView, GpuSampler sampler) {
+            this.texture = texture;
+            this.textureView = textureView;
+            this.sampler = sampler;
+        }
+
+        @Override
+        public void close() {
+            this.texture = null;
+            this.textureView = null;
+        }
+    }
+}
