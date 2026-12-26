@@ -55,4 +55,13 @@ public final class MapPalette {
         return mapColor == MapColor.NONE ? TRANSPARENT
                 : mapColor.calculateARGBColor(brightness) | 0xFF000000;
     }
+
+    /// 把 24 位 RGB 基色按原版明暗档位缩放为不透明 ARGB。
+    public static int colorOfRgb(int rgb, MapColor.Brightness brightness) {
+        int modifier = brightness.modifier;
+        int r = ((rgb >>> 16) & 0xFF) * modifier / 255;
+        int g = ((rgb >>> 8) & 0xFF) * modifier / 255;
+        int b = (rgb & 0xFF) * modifier / 255;
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
 }
