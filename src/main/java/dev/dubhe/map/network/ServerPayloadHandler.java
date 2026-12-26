@@ -38,6 +38,7 @@ public final class ServerPayloadHandler {
             return;
         }
         ServerMapSync.clear(player.getUUID());
+        dev.dubhe.map.iso.ServerIsoSync.clear(player.getUUID());
         PlayerPositionHandler.remove(player);
     }
 }
