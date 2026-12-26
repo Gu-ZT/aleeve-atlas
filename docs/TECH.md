@@ -88,13 +88,20 @@ AtlasTerritory.client().upsertTerritory(
 * `notifyBoundaryCrossing()`：控制玩家进出区块时是否触发 HUD 提示（返回 `false` 的覆层不会遮蔽下方真实领地的播报）。
 * `showInLocationBar()`：控制是否显示在世界地图底部坐标栏的领地项中。
 * `showDisplayNameInTooltip()`：控制世界地图悬停卡片是否在 `tooltip()` 前自动插入青色 `displayName()`。
+* `hatched()`：默认为 `false`；返回 `true` 时在世界地图与小地图的每个可见区块内叠加斜向条纹（例如强加载区块等特殊状态），当单区块屏幕尺寸小于 `4.0` 像素时自动跳过。
 
-### 3. 世界地图右键菜单与小地图信息栏扩展事件
+### 3. 世界地图右键菜单、小地图信息栏与区块声明模式 API
 
 外部模组可在 `NeoForge.EVENT_BUS` 上监听以下客户端事件，无需 Mixin 注入地图界面：
 
 * `dev.dubhe.map.api.map.WorldMapContextMenuEvent`：世界地图右键菜单打开、内置操作添加完成后触发；提供 `dimension()`、`blockPos()`、`chunkPos()`、`hitTerritories()` 与 `addAction(Component, Runnable)`。
 * `dev.dubhe.map.api.map.MinimapInfoLinesEvent`：小地图渲染信息栏时触发；提供 `dimension()`、`blockPos()`、`chunkPos()`、`maxWidth()` 与 `addLine(Component)` / `addLines(List<Component>)`。
+
+对于需要交互式批量圈地或强加载的外部模组，可实现 `dev.dubhe.map.api.map.WorldMapChunkClaimProvider` 并经 `dev.dubhe.map.api.map.WorldMapClaimModeApi` 注册：
+
+* `WorldMapClaimModeApi`：线程安全的有序注册中心，提供 `register(WorldMapChunkClaimProvider)`、`unregister(String)`、`activeProvider()`（返回首个 `available()` 为 `true` 的提供器）、`providers()`、`openClaimMode()` 与 `clear()`。
+* `WorldMapChunkClaimProvider`：提供 `id()`、`available()`、`buttonLabel()`、`statusLines(ResourceKey<Level>)`、`helpText()`（默认使用 `aleeve_atlas.screen.world_map.claim_help`）、`previewColorArgb(ResourceKey<Level>, ChunkPos, ClaimGesture)`、`submit(ResourceKey<Level>, Set<ChunkPos>, ClaimGesture)` 与 `lastFeedback()`。手势枚举 `ClaimGesture` 包含 `CLAIM`、`UNCLAIM`、`FORCE_LOAD` 与 `UNFORCE_LOAD`。
+* 声明模式激活期间，世界地图自动切换为 2D 视图并强制显示区块网格；左键/拖拽执行 `CLAIM`（按住 `Shift` 为 `FORCE_LOAD`），右键/拖拽执行 `UNCLAIM`（按住 `Shift` 为 `UNFORCE_LOAD`），中键或 `Alt+左键` 拖拽平移，`Esc` 优先退出声明模式。单次拖拽轨迹经 Bresenham 插值补齐并限制最多 256 个区块。
 
 ---
 

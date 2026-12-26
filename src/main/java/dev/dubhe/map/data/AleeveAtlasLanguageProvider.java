@@ -120,6 +120,7 @@ public class AleeveAtlasLanguageProvider extends LanguageProvider {
         add("aleeve_atlas.diagnostic.team", "Team: provider %s, team %s, color #%s");
         add("aleeve_atlas.message.waypoint_created", "Waypoint created at %s, %s, %s");
         add("aleeve_atlas.message.death_point_added", "Death point recorded");
+        add("aleeve_atlas.message.death_point_removed", "Removed nearby death point");
 
         add("aleeve_atlas.message.waypoint_exported", "Exported waypoints to %s");
         add("aleeve_atlas.message.waypoint_export_failed", "Failed to export waypoints");
@@ -192,6 +193,20 @@ public class AleeveAtlasLanguageProvider extends LanguageProvider {
                 "Block: %s  XYZ: %s, %s, %s  Biome: %s");
         add("aleeve_atlas.screen.world_map.territory", "Territory: %s");
         add("aleeve_atlas.screen.world_map.unknown", "Unknown");
+        add("aleeve_atlas.dimension.overworld", "Overworld");
+        add("aleeve_atlas.dimension.the_nether", "The Nether");
+        add("aleeve_atlas.dimension.the_end", "The End");
+        add("aleeve_atlas.screen.world_map.dimension_tip", "Switch the dimension displayed on the world map");
+        add("aleeve_atlas.screen.world_map.dimension_current", "(Current)");
+        add("aleeve_atlas.screen.world_map.dimension_teammates", "(%s teammate(s))");
+        add("aleeve_atlas.screen.world_map.toggle_25d", "Switch 2.5D / 2D");
+        add("aleeve_atlas.screen.world_map.toggle_25d.to_2d", "Current: 2.5D — Click to switch to 2D");
+        add("aleeve_atlas.screen.world_map.toggle_25d.to_25d", "Current: 2D — Click to switch to 2.5D");
+        add("aleeve_atlas.screen.world_map.claim_mode_exit", "Exit Claim");
+        add("aleeve_atlas.screen.world_map.claim_mode_tip", "Toggle chunk claiming mode");
+        add("aleeve_atlas.screen.world_map.claim_help",
+                "Left/Drag: Claim · Right/Drag: Unclaim · Shift+L/R: Force-load · Middle/Alt+Drag: Pan · Esc: Exit");
+        add("aleeve_atlas.screen.inventory.open_world_map", "Open World Map");
         add("aleeve_atlas.ping.type.general", "General");
         add("aleeve_atlas.ping.type.danger", "Danger");
         add("aleeve_atlas.ping.type.warning", "Warning");

@@ -5,6 +5,7 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.DepthTestFunction;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormatElement;
 import dev.dubhe.map.AleeveAtlas;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.neoforged.api.distmarker.Dist;
@@ -13,29 +14,33 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
 
 /// 小地图叠加层渲染管线。
-///
-/// 圆形遮罩、圆形/方形边框与水滴形玩家指示器全部由片元着色器解析式绘制，
-/// 避免逐行填充几何体，满足 HUD 帧耗要求。
 @EventBusSubscriber(modid = AleeveAtlas.MOD_ID, value = Dist.CLIENT)
 public final class AtlasRenderPipelines {
-    /// 地图纹理的圆形裁剪管线：圆外直接丢弃像素，使圆形小地图之外保持游戏画面原样。
-    public static final RenderPipeline MINIMAP_CIRCLE = RenderPipeline
+    /// 地形和边框共用一次绘制，避免裁剪半径量化和两个半透明边缘叠加产生的缝隙。
+    public static final RenderPipeline MINIMAP = RenderPipeline
             .builder(RenderPipelines.MATRICES_PROJECTION_SNIPPET)
-            .withLocation(AleeveAtlas.id("pipeline/minimap_circle"))
-            .withVertexShader(AleeveAtlas.id("core/minimap_circle"))
-            .withFragmentShader(AleeveAtlas.id("core/minimap_circle"))
+            .withLocation(AleeveAtlas.id("pipeline/minimap"))
+            .withVertexShader(AleeveAtlas.id("core/minimap"))
+            .withFragmentShader(AleeveAtlas.id("core/minimap"))
             .withSampler("Sampler0")
-            .withBlend(BlendFunction.TRANSLUCENT)
-            .withVertexFormat(DefaultVertexFormat.POSITION_TEX_COLOR, VertexFormat.Mode.QUADS)
+            .withSampler("Sampler1")
+            .withBlend(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA)
+            .withVertexFormat(VertexFormat.builder()
+                    .add("Position", VertexFormatElement.POSITION)
+                    .add("Color", VertexFormatElement.COLOR)
+                    .add("UV0", VertexFormatElement.UV0)
+                    .add("UV1", VertexFormatElement.UV1)
+                    .add("UV2", VertexFormatElement.UV2)
+                    .add("Normal", VertexFormatElement.NORMAL)
+                    .build(), VertexFormat.Mode.QUADS)
             .withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST)
             .build();
 
-    /// 小地图边框独立绘制，避免玩家指示器样式影响边框。
-    public static final RenderPipeline MINIMAP_OVERLAY = RenderPipeline
+    public static final RenderPipeline ISO_TERRAIN = RenderPipeline
             .builder(RenderPipelines.MATRICES_PROJECTION_SNIPPET)
-            .withLocation(AleeveAtlas.id("pipeline/minimap_overlay"))
-            .withVertexShader(AleeveAtlas.id("core/minimap_overlay"))
-            .withFragmentShader(AleeveAtlas.id("core/minimap_overlay"))
+            .withLocation(AleeveAtlas.id("pipeline/iso_terrain"))
+            .withVertexShader(AleeveAtlas.id("core/iso_terrain"))
+            .withFragmentShader(AleeveAtlas.id("core/iso_terrain"))
             .withSampler("Sampler0")
             .withBlend(BlendFunction.TRANSLUCENT)
             .withVertexFormat(DefaultVertexFormat.POSITION_TEX_COLOR, VertexFormat.Mode.QUADS)
@@ -70,6 +75,22 @@ public final class AtlasRenderPipelines {
     public static final RenderPipeline MAP_MARKER_ARROW = markerPipeline(
             "map_marker_arrow", "core/map_marker_arrow");
 
+    /// 世界地图工具按钮圆角矩形背景（解析 SDF）。
+    public static final RenderPipeline WORLD_MAP_BUTTON_BG = markerPipeline(
+            "world_map_button_bg", "core/world_map_button_bg");
+
+    /// 世界地图工具按钮图标（双通道 SDF 图集）。
+    public static final RenderPipeline WORLD_MAP_ICON_SDF = markerPipeline(
+            "world_map_icon_sdf", "core/world_map_icon_sdf");
+
+    /// 背包快捷按钮圆角矩形背景（解析 SDF）。
+    public static final RenderPipeline INVENTORY_BUTTON_BG = markerPipeline(
+            "inventory_button_bg", "core/inventory_button_bg");
+
+    /// 背包快捷按钮图标（单图双通道 SDF）。
+    public static final RenderPipeline INVENTORY_ICON_SDF = markerPipeline(
+            "inventory_icon_sdf", "core/inventory_icon_sdf");
+
     private static RenderPipeline markerPipeline(String name, String fragmentShader) {
         return RenderPipeline.builder(RenderPipelines.MATRICES_PROJECTION_SNIPPET)
                 .withLocation(AleeveAtlas.id("pipeline/" + name))
@@ -87,8 +108,8 @@ public final class AtlasRenderPipelines {
 
     @SubscribeEvent
     public static void register(RegisterRenderPipelinesEvent event) {
-        event.registerPipeline(MINIMAP_CIRCLE);
-        event.registerPipeline(MINIMAP_OVERLAY);
+        event.registerPipeline(MINIMAP);
+        event.registerPipeline(ISO_TERRAIN);
         event.registerPipeline(WORLD_COMPASS);
         event.registerPipeline(PLAYER_DROPLET);
         event.registerPipeline(MAP_MARKER_DOT);
@@ -96,5 +117,9 @@ public final class AtlasRenderPipelines {
         event.registerPipeline(MAP_MARKER_CROSS);
         event.registerPipeline(MAP_PING_RIPPLE);
         event.registerPipeline(MAP_MARKER_ARROW);
+        event.registerPipeline(WORLD_MAP_BUTTON_BG);
+        event.registerPipeline(WORLD_MAP_ICON_SDF);
+        event.registerPipeline(INVENTORY_BUTTON_BG);
+        event.registerPipeline(INVENTORY_ICON_SDF);
     }
 }
