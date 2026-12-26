@@ -49,8 +49,13 @@ public record Waypoint(
 
     /// 新建死亡点。
     public static Waypoint deathPoint(BlockPos pos, ResourceKey<Level> dimension) {
+        return deathPoint(pos, dimension, true);
+    }
+
+    /// 新建死亡点，可指定初始启用（显示）状态。
+    public static Waypoint deathPoint(BlockPos pos, ResourceKey<Level> dimension, boolean enabled) {
         return new Waypoint(UUID.randomUUID(), DEATH_NAME_KEY, pos, dimension, 0xFFFF5555,
-                "death", true, DEFAULT_VISIBLE_DISTANCE, true, "", true);
+                DEATH_ICON, enabled, DEFAULT_VISIBLE_DISTANCE, true, "", true);
     }
 
     /// 玩家可见的路径点名称；兼容旧存档中未翻译的死亡点名称。

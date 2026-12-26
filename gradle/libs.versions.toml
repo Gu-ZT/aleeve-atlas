@@ -2,7 +2,8 @@
 minecraft = "26.1.2"
 neoForge = "26.1.2.76"
 modDevGradle = "2.0.148"
-anvillib = "2.0.0+snapshot.601"
+anvillib = "2.0.1+snapshot.772"
+jei = "29.54.0.123"
 ftb-library = "26.1.2.11"
 ftb-teams = "26.1.2.4"
 ftb-chunks = "26.1.2.10"
@@ -18,6 +19,7 @@ anvillib-integration = { group = "dev.anvilcraft.lib", name = "anvillib-integrat
 anvillib-util = { group = "dev.anvilcraft.lib", name = "anvillib-util-neoforge-26.1", version.ref = "anvillib" }
 anvillib-wheel = { group = "dev.anvilcraft.lib", name = "anvillib-wheel-neoforge-26.1", version.ref = "anvillib" }
 anvillib-rendering = { group = "dev.anvilcraft.lib", name = "anvillib-rendering-neoforge-26.1", version.ref = "anvillib" }
+jei-neoforge-api = { group = "mezz.jei", name = "jei-26.1.2-neoforge-api", version.ref = "jei" }
 
 [plugins]
 modDevGradle = { id = "net.neoforged.moddev", version.ref = "modDevGradle" }
