@@ -13,6 +13,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +35,7 @@ public final class WaypointEditScreen extends Screen {
     private final Screen parent;
     private final Waypoint original;
     private final BlockPos initialPos;
+    private final ResourceKey<Level> targetDimension;
     private final List<Button> paletteButtons = new ArrayList<>();
 
     private EditBox nameBox;
@@ -60,10 +63,16 @@ public final class WaypointEditScreen extends Screen {
 
     /// 创建路径点，坐标由地图点击位置或玩家当前位置提供。
     public WaypointEditScreen(Screen parent, BlockPos initialPos) {
+        this(parent, initialPos, ClientWaypoints.dimension());
+    }
+
+    /// 在指定维度创建路径点。
+    public WaypointEditScreen(Screen parent, BlockPos initialPos, ResourceKey<Level> dimension) {
         super(Component.translatable("aleeve_atlas.screen.waypoint_edit.create_title"));
         this.parent = parent;
         this.original = null;
         this.initialPos = initialPos;
+        this.targetDimension = dimension == null ? ClientWaypoints.dimension() : dimension;
         this.previewColor = 0xFF55FFFF;
     }
 
@@ -73,6 +82,7 @@ public final class WaypointEditScreen extends Screen {
         this.parent = parent;
         this.original = waypoint;
         this.initialPos = waypoint.pos();
+        this.targetDimension = waypoint.dimension();
         this.previewColor = waypoint.colorArgb();
     }
 
@@ -214,7 +224,7 @@ public final class WaypointEditScreen extends Screen {
             return;
         }
         Waypoint base = this.original == null
-                ? Waypoint.create(values.name(), values.pos(), ClientWaypoints.dimension(),
+                ? Waypoint.create(values.name(), values.pos(), this.targetDimension,
                         values.colorArgb())
                 : this.original;
         Waypoint result = base.withDetails(values.name(), values.pos(), values.colorArgb(),

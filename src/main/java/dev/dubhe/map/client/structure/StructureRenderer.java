@@ -38,7 +38,8 @@ public final class StructureRenderer {
             return;
         }
         for (StructureRecord record : store.all()) {
-            double[] point = layout.rotatedScreenPoint(record.position().getX() + 0.5, record.position().getZ() + 0.5, rotation);
+            double[] point = layout.rotatedScreenPoint(record.position().getX() + 0.5,
+                    record.position().getY() + 0.5, record.position().getZ() + 0.5, rotation);
             int margin = ICON_SIZE / 2;
             if (layout.contains(point[0] - margin, point[1] - margin, circular)
                     && layout.contains(point[0] + margin, point[1] - margin, circular)
