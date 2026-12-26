@@ -251,5 +251,10 @@ public final class TerritoryRegistry implements TerritoryOverlayApi {
         public boolean showDisplayNameInTooltip() {
             return this.delegate.showDisplayNameInTooltip();
         }
+
+        @Override
+        public boolean hatched() {
+            return this.delegate.hatched();
+        }
     }
 }
