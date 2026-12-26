@@ -231,11 +231,16 @@ public final class ClientIsoSync {
             if (cache == null) {
                 continue;
             }
+            if (!cache.prepare(write.shell.chunkX(), write.shell.chunkZ())) {
+                current.writes.add(write);
+                continue;
+            }
             var existing = cache.get(write.shell.chunkX(), write.shell.chunkZ());
             if (existing.isPresent() && existing.get().version() >= write.shell.version()) {
                 continue;
             }
             cache.put(write.shell);
+            if (existing.isPresent() && write.shell.sameContents(existing.get())) continue;
             manager.invalidateIsoChunk(write.dimension, write.shell.chunkX(), write.shell.chunkZ(),
                     minecraft.level.getMinY(), minecraft.level.getMaxY());
             updated = true;

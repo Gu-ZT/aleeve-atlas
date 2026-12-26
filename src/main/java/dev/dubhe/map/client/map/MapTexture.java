@@ -3,26 +3,26 @@ package dev.dubhe.map.client.map;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.FilterMode;
-import dev.dubhe.map.config.MapColorScheme;
 import dev.dubhe.map.cartography.ImportedMapStore;
 import dev.dubhe.map.cartography.MapSnapshot;
-import net.minecraft.world.level.material.MapColor;
-import java.util.List;
+import dev.dubhe.map.config.MapColorScheme;
 import dev.dubhe.map.map.ChunkColorizer;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapPalette;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.material.MapColor;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
 
 /// 小地图像素纹理。
 ///
@@ -40,13 +40,18 @@ public final class MapTexture {
     private final Identifier textureId;
     /// 是否存在待上传的像素改动。
     private boolean dirty;
+    private int minDirtyX = PIXELS;
+    private int minDirtyY = PIXELS;
+    private int maxDirtyX;
+    private int maxDirtyY;
+    private NativeImage uploadScratch;
 
     private @Nullable TextureResources resources;
     private final NativeImage image;
     /// 以区块坐标索引的已采样数据。
-    private final Map<Long, ChunkMapData> source = new HashMap<>();
+    private final Long2ObjectOpenHashMap<ChunkMapData> source = new Long2ObjectOpenHashMap<>();
     /// 已绘制区块的数据版本，用于跳过未变更区块的重绘。
-    private final Map<Long, Long> drawnVersions = new HashMap<>();
+    private final Long2LongOpenHashMap drawnVersions = new Long2LongOpenHashMap();
     /// 纹理左上角对应的世界像素坐标。
     private int originPixelX;
     private int originPixelZ;
@@ -135,25 +140,50 @@ public final class MapTexture {
     /// 违反「仅在区块加载或方块变更时重渲染」。
     public void putChunk(ChunkMapData data) {
         long key = ChunkPos.pack(data.chunkX(), data.chunkZ());
-        Long drawnVersion = this.drawnVersions.get(key);
+        long drawnVersion = this.drawnVersions.get(key);
         this.source.put(key, data);
         if (!this.initialized || !this.centered) {
             return;
         }
-        if (drawnVersion != null && drawnVersion == data.version()) {
+        if (drawnVersion == data.version() && this.drawnVersions.containsKey(key)) {
             return;
         }
         this.drawChunk(data);
         this.drawnVersions.put(key, data.version());
+        int x = data.chunkX() * ChunkMapData.SIZE - this.originPixelX;
+        int y = data.chunkZ() * ChunkMapData.SIZE - this.originPixelZ;
+        if (x >= PIXELS || y >= PIXELS || x + ChunkMapData.SIZE <= 0 || y + ChunkMapData.SIZE <= 0) return;
+        this.minDirtyX = Math.min(this.minDirtyX, Math.max(0, x));
+        this.minDirtyY = Math.min(this.minDirtyY, Math.max(0, y));
+        this.maxDirtyX = Math.max(this.maxDirtyX, Math.min(PIXELS, x + ChunkMapData.SIZE));
+        this.maxDirtyY = Math.max(this.maxDirtyY, Math.min(PIXELS, y + ChunkMapData.SIZE));
         this.dirty = true;
     }
 
     /// 若有脏区块则上传一次纹理（每 tick 末尾调用）。
     public void flushDirty() {
-        if (this.dirty && this.initialized) {
+        if (!this.dirty || !this.initialized || this.resources == null) return;
+        int w = this.maxDirtyX - this.minDirtyX;
+        int h = this.maxDirtyY - this.minDirtyY;
+        if (w * h >= PIXELS * PIXELS / 2) {
             this.upload();
-            this.dirty = false;
+        } else {
+            if (this.uploadScratch == null) this.uploadScratch = new NativeImage(PIXELS, PIXELS, false);
+            var src = this.image.getPixelBytes();
+            var dst = this.uploadScratch.getPixelBytes();
+            for (int row = 0; row < h; row++) {
+                dst.put(row * w * 4, src, ((row + this.minDirtyY) * PIXELS + this.minDirtyX) * 4, w * 4);
+            }
+            RenderSystem.getDevice().createCommandEncoder().writeToTexture(this.resources.texture(),
+                    dst.limit(w * h * 4), 0, 0, this.minDirtyX, this.minDirtyY, w, h);
         }
+        this.resetDirty();
+    }
+
+    private void resetDirty() {
+        this.dirty = false;
+        this.minDirtyX = this.minDirtyY = PIXELS;
+        this.maxDirtyX = this.maxDirtyY = 0;
     }
 
     /// 重绘阈值（像素）：中心偏移小于该值时不重绘。
@@ -194,7 +224,7 @@ public final class MapTexture {
     private void evictOutsideCoverage() {
         int originChunkX = Math.floorDiv(this.originPixelX, ChunkMapData.SIZE);
         int originChunkZ = Math.floorDiv(this.originPixelZ, ChunkMapData.SIZE);
-        this.source.keySet().removeIf(key -> {
+        this.source.keySet().removeIf((long key) -> {
             int chunkX = ChunkPos.getX(key);
             int chunkZ = ChunkPos.getZ(key);
             return chunkX < originChunkX - EVICTION_MARGIN_CHUNKS
@@ -241,6 +271,7 @@ public final class MapTexture {
                 || baseZ + ChunkMapData.SIZE <= 0 || baseZ >= PIXELS) {
             return;
         }
+        var level = Minecraft.getInstance().level;
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         int[] lighting = ChunkColorizer.lighting(data, this.colorScheme);
         for (int localZ = 0; localZ < ChunkMapData.SIZE; localZ++) {
@@ -255,8 +286,8 @@ public final class MapTexture {
                 }
                 int shadow = lighting == null ? 0 : lighting[localZ * ChunkMapData.SIZE + localX];
                 int color = ChunkColorizer.colorAt(data, localX, localZ,
-                        this.colorScheme, Minecraft.getInstance().level, cursor, shadow);
-                if (!this.caveMode && color == 0) color = this.importedColor(x, y);
+                        this.colorScheme, level, cursor, shadow);
+                if (color == 0 && !this.importedMaps.isEmpty()) color = this.importedColor(x, y);
                 this.setPixel(x, y, this.caveMode && color == MapPalette.TRANSPARENT
                         ? CAVE_BACKGROUND : color);
             }
@@ -285,6 +316,7 @@ public final class MapTexture {
     }
 
     private void upload() {
+        this.resetDirty();
         if (this.initialized && this.resources != null) {
             this.image.writeToGpuTexture(
                     RenderSystem.getDevice().createCommandEncoder(),
@@ -294,6 +326,8 @@ public final class MapTexture {
 
     /// 释放纹理：从纹理管理器注销并关闭，避免注册表残留已关闭对象。
     public void close() {
+        if (this.uploadScratch != null) this.uploadScratch.close();
+        this.uploadScratch = null;
         try {
             if (this.initialized) {
                 Minecraft.getInstance().getTextureManager().release(this.textureId);

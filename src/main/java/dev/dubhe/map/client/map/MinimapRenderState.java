@@ -20,8 +20,15 @@ import org.joml.Vector2f;
 /// 固定在屏幕上的四边形。仅反向旋转地形 UV，边框和渐隐距离始终使用面板局部坐标。
 record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRectangle scissorArea,
         ScreenRectangle bounds, MinimapLayout layout, Matrix3x2fc terrainUv, float brightness,
-        boolean circular, int style, int borderColor) implements GuiElementRenderState {
+        boolean circular, int style, int borderColor, int sky) implements GuiElementRenderState {
     private static final Identifier WINDOW = Identifier.withDefaultNamespace("textures/gui/advancements/window.png");
+
+    MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRectangle scissorArea,
+            ScreenRectangle bounds, MinimapLayout layout, Matrix3x2fc terrainUv, float brightness,
+            boolean circular, int style, int borderColor) {
+        this(textureSetup, pose, scissorArea, bounds, layout, terrainUv, brightness, circular, style, borderColor,
+                IsoLighting.FLAT_MAP);
+    }
 
     static MinimapRenderState create(GuiGraphicsExtractor graphics, MapTexture texture,
             MinimapLayout layout, AtlasClientConfig.Minimap config, boolean circular,
@@ -79,7 +86,7 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRec
                 ? ColorUtil.parseRgba(config.solidBorderColor, MinimapBorderStyle.DEFAULT_COLOR)
                 : MinimapBorderStyle.DEFAULT_COLOR;
         return new MinimapRenderState(setup, pose, scissor, scissor == null ? bounds : scissor.intersection(bounds),
-                layout, uv, brightness, circular, style, color);
+                layout, uv, brightness, circular, style, color, IsoLighting.current(Minecraft.getInstance()));
     }
 
     /// 将面板上的 [-1, 1] 坐标变换到地图纹理，保留玩家位置和缩放的小数部分。
@@ -110,7 +117,7 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRec
         int y = dy < 0 ? layout.y() : layout.y() + size;
         vertices.addVertexWith2DPose(pose, x, y)
                 .setColor(borderColor).setUv(uv.x, uv.y)
-                .setUv1(dx * size, dy * size).setUv2(circular ? 1 : 0, style)
+                .setUv1(dx * size, dy * size).setUv2((style << 1) | (circular ? 1 : 0), sky)
                 .setUv3((float) layout.borderWidth(), brightness);
     }
 }

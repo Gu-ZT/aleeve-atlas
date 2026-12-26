@@ -1,12 +1,13 @@
 package dev.dubhe.map.iso;
 
+import dev.dubhe.map.config.IsoMapStyle;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
+import dev.dubhe.map.map.MapTranslucency;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
@@ -17,6 +18,10 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
+import static dev.dubhe.map.iso.IsoTileImage.HEIGHT;
+import static dev.dubhe.map.iso.IsoTileImage.PLANE_SIZE;
+import static dev.dubhe.map.iso.IsoTileImage.WIDTH;
+
 /// 单视角（南向北）2.5D CPU 光追瓦片烘焙器。
 ///
 /// 配色、光照、清晰水深吸收、角落 AO、轮廓描边与色彩分级参考 Diorama（MIT License，Copyright (c) 2026 Dara Adedeji）。
@@ -26,26 +31,25 @@ public final class IsoTileBaker {
     // Diorama MapStyle.DEFAULT 参数
     private static final float SATURATION = 1.35F;
     private static final float EXPOSURE = 1.16F;
-    private static final float[] SUN_TINT = { 1.14F, 1.00F, 0.80F };
-    private static final float[] SHADOW_TINT = { 0.74F, 0.86F, 1.18F };
     private static final float OUTLINE = 0.38F;
-    private static final float SKY_OCCLUSION = 0.85F;
-    private static final double SUN_ELEVATION_DEG = 38.0;
-    private static final float AMBIENT = 0.34F;
-    private static final float SUN_STRENGTH = 0.62F;
+    private static final float SKY_OCCLUSION = 0.55F;
     private static final float HEIGHT_SHADE = 0.22F;
-    private static final float CORNER_OCCLUSION = 1.5F;
+    private static final float CORNER_OCCLUSION = 0.22F;
+    private static final float AO_STRENGTH = 0.10F;
+    private static final float AO_DIAGONAL = 0.46F;
+    private static final float AO_GRADIENT = 1.55F;
+    // 颜色 A 的低 7 位足以容纳描边，最高位标记光照 A 被自发光或玻璃占用。255 仍为普通无边像素。
+    private static final int SPECIAL_LIGHT = 0x80;
     private static final float SIDE_DARKEN = 0.82F;
     private static final float OUTLINE_DEPTH = 1.5F;
-    private static final float OUTLINE_WATER_FADE = 6.0F;
-    private static final int SHADOW_STEPS = 40;
-
-    private static final double SUN_AZIMUTH_X = -0.878;
-    private static final double SUN_AZIMUTH_Z = 0.479;
-    private static final double SUN_COS = Math.cos(Math.toRadians(SUN_ELEVATION_DEG));
-    private static final double SUN_X = SUN_COS * SUN_AZIMUTH_X;
-    private static final double SUN_Y = Math.sin(Math.toRadians(SUN_ELEVATION_DEG));
-    private static final double SUN_Z = SUN_COS * SUN_AZIMUTH_Z;
+    private static final float OUTLINE_DEPTH_FADE = 6.0F;
+    private static final int FLUID_RIM_INK = 4;
+    private static final int SLOPE_RADIUS = 3;
+    private static final double TOP_PIXEL_WIDTH = 1.0 / (IsoProjection.SIN * IsoProjection.PIXELS_PER_UNIT);
+    public static final int SHADOW_REACH = 40;
+    public static final int SKY_REACH = 8;
+    private static final int[][] SKY_DIRECTIONS = { { 0, 0 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    private static final CachedChunk MISSING = new CachedChunk(null, null, Integer.MIN_VALUE);
 
     private static final float[] AO_LEVELS = { 0.60F, 0.74F, 0.87F, 1.00F };
     private static final float[] SRGB_TO_LINEAR = new float[256];
@@ -86,12 +90,12 @@ public final class IsoTileBaker {
         return new ChunkLookup() {
             @Override
             public @Nullable IsoChunkShell isoChunk(int chunkX, int chunkZ) {
-                return isoCache == null ? null : isoCache.get(chunkX, chunkZ).orElse(null);
+                return isoCache == null ? null : isoCache.forBake(chunkX, chunkZ).orElse(null);
             }
 
             @Override
             public @Nullable ChunkMapData flatChunk(int chunkX, int chunkZ) {
-                return flatCache == null ? null : flatCache.get(chunkX, chunkZ).orElse(null);
+                return flatCache == null ? null : flatCache.forBake(chunkX, chunkZ).orElse(null);
             }
 
             @Override
@@ -115,10 +119,23 @@ public final class IsoTileBaker {
     private final int tileV;
     private final ChunkLookup lookup;
     private final IsoBlockLooks looks;
+    private final boolean smooth;
+    private final @Nullable IsoCinematicLighting cinematic;
+    private final @Nullable IsoLightScene scene;
+    private final int dirtId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.DIRT.defaultBlockState());
     private final int minY;
     private final int maxY;
-    private final Map<Long, CachedChunk> chunkCache = new HashMap<>();
+    private final int firstChunkX;
+    private final int firstChunkZ;
+    private final int chunkColumns;
+    private final int chunkRows;
+    private final CachedChunk[] chunkCache;
+    private final float[][] horizons;
+    private final float[] horizonMax;
+    private final int[][] sunFilters;
     private final Map<String, int[]> biomeTintCache = new HashMap<>();
+    private @Nullable String lastBiomeId;
+    private int[] lastTints;
 
     // 单次光线追踪输出
     private float outR;
@@ -126,95 +143,183 @@ public final class IsoTileBaker {
     private float outB;
     private boolean outHit;
     private float outDepth;
-    private float outWater;
+    private float outThickness;
     private int outSurfaceY;
     private int outSurfaceZ;
+    private boolean outExtraBankRow;
+    private float outHitY;
+    private boolean outTop;
+    private boolean outSoil;
+    private int outSurfaceEdge;
+    private int outOcclusion;
+    private int outEmission;
+    private int outTint;
+    private final float[] albedo = new float[3];
 
-    private IsoTileBaker(int tileU, int tileV, ChunkLookup lookup, IsoBlockLooks looks) {
+    // 同一列相邻的纵向子像素常落在同一面。每面只采样一次，面内位置和透光距离仍逐条计算。
+    private int lastShadeY;
+    private int lastShadeZ;
+    private boolean lastShadeTop;
+    private float lastShade;
+    private float aoCenter;
+    private float aoU;
+    private float aoV;
+    private float aoUV;
+    private int lastLightZ;
+    private float lastLightY;
+    private int lastLight;
+
+    // 穿过整层水时水深反复出现。按深度分槽，命中时精确比较，避免量化改变水色。
+    private final float[] waterFactors = new float[32 * 6];
+
+    private IsoTileBaker(int tileU, int tileV, ChunkLookup lookup, IsoBlockLooks looks, IsoMapStyle style, @Nullable IsoLightScene scene) {
         this.tileU = tileU;
         this.tileV = tileV;
         this.lookup = lookup;
         this.looks = looks;
+        this.smooth = style != IsoMapStyle.SHARP;
         this.minY = lookup.minY();
         this.maxY = lookup.maxY();
+
+        // 缓存含投影余量的区块矩形，热路径无需装箱、哈希或重复查询缺失区块。
+        int originX = tileU * IsoProjection.TILE_UNITS;
+        int originV = tileV * IsoProjection.TILE_UNITS;
+        this.firstChunkX = (originX - SHADOW_REACH) >> 4;
+        this.firstChunkZ = ((int) Math.floor(IsoProjection.zAt(originV, this.minY)) >> 4) - 1;
+        this.chunkColumns = ((originX + WIDTH - 1 + SHADOW_REACH) >> 4) - this.firstChunkX + 1;
+        int lastZ = (int) Math.floor(IsoProjection.zAt(originV + IsoProjection.TILE_UNITS, this.maxY));
+        this.chunkRows = (lastZ >> 4) + 2 - this.firstChunkZ;
+        this.chunkCache = new CachedChunk[this.chunkColumns * this.chunkRows];
+        this.horizons = new float[this.chunkRows * 16][];
+        this.horizonMax = new float[this.horizons.length];
+        this.sunFilters = new int[this.horizons.length][];
+        this.scene = scene;
+        if (scene != null) scene.begin(originX, this.firstChunkZ << 4, this.chunkRows << 4);
+        this.cinematic = style == IsoMapStyle.CINEMATIC && scene == null ? new IsoCinematicLighting(this, looks) : null;
     }
 
     /// 烘焙单块 2.5D 瓦片（线程安全，应在后台工作线程调用）。
     public static IsoTileImage bake(int tileU, int tileV, ChunkLookup lookup, IsoBlockLooks looks) {
-        return new IsoTileBaker(tileU, tileV, lookup, looks).bakeTile();
+        return bake(tileU, tileV, lookup, looks, IsoMapStyle.SMOOTH);
+    }
+
+    public static IsoTileImage bake(int tileU, int tileV, ChunkLookup lookup, IsoBlockLooks looks, IsoMapStyle style) {
+        return new IsoTileBaker(tileU, tileV, lookup, looks, style, null).bakeTile();
+    }
+
+    /// 主射线、透明层与拾取表共用 CPU 路径。次级射线只在支持计算管线时交给 GPU。
+    public static IsoTileImage prepareLighting(int u, int v, ChunkLookup lookup, IsoBlockLooks looks, IsoLightScene scene) {
+        return new IsoTileBaker(u, v, lookup, looks, IsoMapStyle.CINEMATIC, scene).bakeTile();
+    }
+
+    /// 将区块高度上界投影到瓦片，16 列共用一组逐行起点。返回描边所用的公共深度原点。
+    private int collectRayTops(int[] rayTops) {
+        int originX = this.tileU * IsoProjection.TILE_UNITS;
+        int originV = this.tileV * IsoProjection.TILE_UNITS;
+        int ppu = IsoProjection.PIXELS_PER_UNIT;
+        Arrays.fill(rayTops, Integer.MIN_VALUE);
+        int highestY = Integer.MIN_VALUE;
+        for (int cz = this.firstChunkZ; cz < this.firstChunkZ + this.chunkRows; cz++) {
+            for (int cx = originX >> 4; cx <= (originX + WIDTH - 1) >> 4; cx++) {
+                CachedChunk c = this.chunk(cx, cz);
+                if (c == null) continue;
+                highestY = Math.max(highestY, c.maxY);
+                // 北侧顶边投影之前的射线越过区块上方。其余射线最多从南侧边界的交点进入。
+                double firstV = IsoProjection.v(c.maxY + 1, cz * 16);
+                int firstRow = Math.max(0, (int) Math.floor((firstV - originV) * ppu));
+                int offset = (cx - (originX >> 4)) * HEIGHT;
+                double south = (cz * 16 + 16) * IsoProjection.SIN;
+                for (int py = firstRow; py < HEIGHT; py++) {
+                    double v = originV + (py + 0.5) / ppu;
+                    int entryY = (int) Math.floor((south - v) / IsoProjection.COS);
+                    if (entryY < this.minY) break;
+                    rayTops[offset + py] = Math.max(rayTops[offset + py], Math.min(c.maxY, entryY));
+                }
+            }
+        }
+        return highestY;
     }
 
     private IsoTileImage bakeTile() {
-        int pixelsPerSide = IsoProjection.TILE_PIXELS;
-        int unitsPerSide = IsoProjection.TILE_UNITS;
+        int originX = this.tileU * IsoProjection.TILE_UNITS;
+        int originV = this.tileV * IsoProjection.TILE_UNITS;
         int ppu = IsoProjection.PIXELS_PER_UNIT;
-        double originU = this.tileU * (double) unitsPerSide;
-        double originV = this.tileV * (double) unitsPerSide;
-
-        // 预扫瓦片覆盖范围内的区块，确定最高起点与是否全空。
-        int minChunkX = Math.floorDiv((int) Math.floor(originU), 16);
-        int maxChunkX = Math.floorDiv((int) Math.floor(originU + unitsPerSide - 1), 16);
-        int minChunkZ = Math.floorDiv((int) Math.floor(IsoProjection.zAt(originV, this.minY)), 16) - 1;
-        int maxChunkZ = Math.floorDiv((int) Math.floor(IsoProjection.zAt(originV + unitsPerSide, this.maxY)), 16) + 1;
-
-        int highestY = Integer.MIN_VALUE;
-        for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
-            for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-                CachedChunk c = this.chunk(cx, cz);
-                if (c != null && c.maxY > highestY) {
-                    highestY = c.maxY;
-                }
-            }
-        }
-        int[] pixels = new int[pixelsPerSide * pixelsPerSide];
-        short[] surfaceY = new short[IsoProjection.SURFACE_SIZE * IsoProjection.SURFACE_SIZE];
-        int[] surfaceZ = new int[IsoProjection.SURFACE_SIZE * IsoProjection.SURFACE_SIZE];
-        Arrays.fill(surfaceY, IsoTileImage.NO_SURFACE);
+        int[] rayTops = new int[(WIDTH >> 4) * HEIGHT];
+        int highestY = this.collectRayTops(rayTops);
         if (highestY < this.minY) {
-            return new IsoTileImage(this.tileU, this.tileV, pixels, surfaceY, surfaceZ, true);
+            return IsoTileImage.empty(this.tileU, this.tileV);
         }
 
         int traceTopY = Math.min(this.maxY - 1, highestY + 1);
-        float[] depths = new float[pixelsPerSide * pixelsPerSide];
-        float[] waters = new float[pixelsPerSide * pixelsPerSide];
+        int planes = this.cinematic == null ? IsoTileImage.BASE_PLANES : IsoTileImage.CINEMATIC_PLANES;
+        int[] pixels = new int[PLANE_SIZE * planes];
+        short[] surfaceY = new short[IsoProjection.SURFACE_SIZE * IsoProjection.SURFACE_SIZE];
+        int[] surfaceZ = new int[surfaceY.length];
+        Arrays.fill(surfaceY, IsoTileImage.NO_SURFACE);
+        float[] depths = new float[PLANE_SIZE];
+        float[] thicknesses = new float[PLANE_SIZE];
+        boolean[] soil = new boolean[PLANE_SIZE];
         Arrays.fill(depths, Float.NaN);
 
         boolean anyHit = false;
-        double invPpu = 1.0 / ppu;
-        for (int py = 0; py < pixelsPerSide; py++) {
-            double v = originV + (py + 0.5) * invPpu;
-            boolean recordSurfaceRow = (py % ppu) == (ppu / 2);
-            int sv = py / ppu;
-            for (int px = 0; px < pixelsPerSide; px++) {
-                double u = originU + (px + 0.5) * invPpu;
-                this.traceRay(u, v, traceTopY);
-                int idx = py * pixelsPerSide + px;
-                if (this.outHit) {
-                    anyHit = true;
-                    pixels[idx] = gradeToAbgr(this.outR, this.outG, this.outB);
-                    depths[idx] = this.outDepth;
-                    waters[idx] = this.outWater;
-                    if (recordSurfaceRow && (px % ppu) == (ppu / 2)) {
-                        int sIdx = sv * IsoProjection.SURFACE_SIZE + (px / ppu);
-                        surfaceY[sIdx] = (short) Math.clamp(this.outSurfaceY, Short.MIN_VALUE + 1, Short.MAX_VALUE);
-                        surfaceZ[sIdx] = this.outSurfaceZ;
-                    }
+        for (int x = 0; x < WIDTH; x++) {
+            int bx = originX + x;
+            this.lastShadeY = Integer.MIN_VALUE;
+            this.lastLightY = Float.NaN;
+            for (int py = 0; py < HEIGHT; py++) {
+                int top = rayTops[(x >> 4) * HEIGHT + py];
+                if (top < this.minY) continue;
+                double v = originV + (py + 0.5) / ppu;
+                this.traceRay(bx, v, traceTopY, Math.min(traceTopY, top + 1));
+                if (!this.outHit) {
+                    continue;
+                }
+                anyHit = true;
+                int idx = py * WIDTH + x;
+                int light = this.lightAt(bx, x);
+                int marker = this.outSurfaceEdge;
+                if ((light >>> 24) != 0) marker |= SPECIAL_LIGHT;
+                else light |= this.outOcclusion << 24;
+                pixels[idx] = gradeToAbgr(this.outR, this.outG, this.outB, marker == 0 ? 255 : marker);
+                pixels[idx + PLANE_SIZE] = light;
+                if (this.scene != null) {
+                    this.scene.hit(this, this.looks, idx, bx, this.outSurfaceY, this.outSurfaceZ,
+                            this.outHitY, this.outTop, IsoProjection.zAt(v, this.outHitY) - this.outSurfaceZ);
+                } else if (this.cinematic != null) {
+                    this.cinematic.bake(pixels, idx, bx, this.outSurfaceY, this.outSurfaceZ,
+                            this.outHitY, this.outTop, IsoProjection.zAt(v, this.outHitY) - this.outSurfaceZ);
+                }
+                depths[idx] = this.outDepth;
+                thicknesses[idx] = this.outThickness;
+                soil[idx] = this.outSoil;
+                if (py % ppu == ppu / 2) {
+                    int sIdx = py / ppu * IsoProjection.SURFACE_SIZE + x;
+                    surfaceY[sIdx] = (short) Math.clamp(this.outSurfaceY, Short.MIN_VALUE + 1, Short.MAX_VALUE);
+                    // 补绘的北岸侧面仅用于显示，仍拾取主射线真正命中的液面。
+                    surfaceZ[sIdx] = this.outSurfaceZ + (this.outExtraBankRow ? 1 : 0);
                 }
             }
         }
 
-        if (anyHit && OUTLINE > 0.0F) {
-            applyOutlines(pixels, depths, waters, pixelsPerSide);
+        if (!anyHit) {
+            return IsoTileImage.empty(this.tileU, this.tileV);
         }
-        return new IsoTileImage(this.tileU, this.tileV, pixels, surfaceY, surfaceZ, !anyHit);
+        applyOutlines(pixels, depths, thicknesses, soil);
+        if (this.scene != null) this.scene.pack(this, this.looks);
+        return new IsoTileImage(this.tileU, this.tileV, pixels, surfaceY, surfaceZ, false);
     }
 
-    private void traceRay(double u, double v, int startY) {
+    private void traceRay(int bx, double v, int startY, int firstY) {
         this.outHit = false;
-        this.outWater = 0.0F;
+        this.outExtraBankRow = false;
+        this.outSoil = false;
+        this.outSurfaceEdge = 0;
+        this.outOcclusion = 0;
+        this.outThickness = 0.0F;
         this.outDepth = Float.NaN;
 
-        int bx = (int) Math.floor(u);
+        this.outEmission = 0;
+        this.outTint = 0;
         double sin = IsoProjection.SIN;
         double cos = IsoProjection.COS;
         double invSin = 1.0 / sin;
@@ -222,13 +327,14 @@ public final class IsoTileBaker {
 
         double ry = startY + 0.9999;
         double rz = IsoProjection.zAt(v, ry);
-        int by = (int) Math.floor(ry);
-        int bz = (int) Math.floor(rz);
+        // 跳过空段时保持公共深度原点，否则跨区块描边会把起点差异误判为断崖。
+        int by = firstY;
+        int bz = (int) Math.floor(IsoProjection.zAt(v, firstY + 0.9999));
 
         // 2D DDA 沿 (-sin, -cos) 在 (y, z) 平面步进
         double tMaxY = (ry - by) * invSin;
         double tMaxZ = (rz - bz) * invCos;
-        double t = 0.0;
+        double t = (startY - firstY) * invSin;
         boolean hitTop = true;
 
         float accR = 0.0F;
@@ -236,107 +342,134 @@ public final class IsoTileBaker {
         float accB = 0.0F;
         float transmittance = 1.0F;
         float waterDist = 0.0F;
-        int waterTopY = Integer.MIN_VALUE;
-        int waterTopZ = 0;
 
-        int steps = (startY - this.minY + 1) * 3;
-        for (int step = 0; step < steps && by >= this.minY; step++) {
+        while (by >= this.minY) {
             int stateId = this.stateIdAt(bx, by, bz);
             if (stateId < 0) {
-                // 跳过未探索区块区间，但若已经进入水体则停止。
-                if (waterDist > 0.0F) {
+                // 透光层后没有数据时保留其自身颜色，避免穿过未知区域读到远处地形。
+                if (this.outHit) {
                     break;
                 }
             } else if (stateId != this.looks.airId) {
                 byte kind = this.looks.kind(stateId);
-                if (kind == IsoBlockLooks.SOLID || kind == IsoBlockLooks.LAVA) {
+                boolean fluid = IsoBlockLooks.isFluid(kind);
+                boolean surface = kind == IsoBlockLooks.SOLID || kind == IsoBlockLooks.CROP || fluid;
+                double hitY = ry - t * sin;
+                if (surface) {
                     float h = this.looks.topHeight(stateId);
-                    boolean hitFaceTop = hitTop;
-                    double hitY = ry - t * sin;
-                    double hitZ = rz - t * cos;
+                    boolean fluidTop = false;
                     if (h < 0.99F) {
-                        // 非整块（半砖/地毯/积雪等）：若光线从上方穿过则落到顶面高度。
-                        double topY = by + h;
-                        if (hitY >= topY) {
-                            double dt = (hitY - topY) * invSin;
-                            double zAtTop = hitZ - dt * cos;
-                            if (zAtTop >= bz && zAtTop <= bz + 1.0) {
-                                hitY = topY;
-                                hitZ = zAtTop;
-                                t += dt;
-                                hitFaceTop = true;
-                            } else {
-                                // 光线从半砖上方空隙掠过，继续前进。
-                                if (tMaxY < tMaxZ) {
-                                    t = tMaxY;
-                                    tMaxY += invSin;
-                                    by--;
-                                    hitTop = true;
-                                } else {
-                                    t = tMaxZ;
-                                    tMaxZ += invCos;
-                                    bz--;
-                                    hitTop = false;
-                                }
+                        // 光线进入实际顶面前仍在空气里。水深、倒影、日照和拾取共用修正后的入射点。
+                        double entry = (ry - (by + (double) h)) * invSin;
+                        if (entry > t && !(fluid && this.sameFluidAbove(stateId, bx, by, bz))) {
+                            if (entry >= tMaxZ) {
+                                // 顶面在本格底面以上，提前离开只可能越过北侧边界。
+                                t = tMaxZ;
+                                tMaxZ += invCos;
+                                bz--;
+                                hitTop = false;
                                 continue;
                             }
+                            t = entry;
+                            hitTop = true;
+                            hitY = by + (double) h;
+                            fluidTop = fluid;
                         }
                     }
-
-                    float[] albedo = this.blockAlbedo(stateId, bx, bz, hitFaceTop);
-                    float[] lit = this.shadeSurface(bx, by, bz, hitY, hitZ, hitFaceTop,
-                            this.looks.emission(stateId) / 15.0F);
-                    float sr = albedo[0] * lit[0];
-                    float sg = albedo[1] * lit[1];
-                    float sb = albedo[2] * lit[2];
-
-                    if (waterDist > 0.0F) {
-                        int[] tints = this.biomeTints(bx, bz);
-                        float wr = SRGB_TO_LINEAR[(tints[IsoBlockLooks.TINT_WATER] >> 16) & 0xFF];
-                        float wg = SRGB_TO_LINEAR[(tints[IsoBlockLooks.TINT_WATER] >> 8) & 0xFF];
-                        float wb = SRGB_TO_LINEAR[tints[IsoBlockLooks.TINT_WATER] & 0xFF];
-                        float absorbR = (float) Math.exp(-waterDist * 0.42);
-                        float absorbG = (float) Math.exp(-waterDist * 0.16);
-                        float absorbB = (float) Math.exp(-waterDist * 0.09);
-                        float scatter = 1.0F - (float) Math.exp(-waterDist * 0.22);
-                        sr = sr * absorbR + wr * 0.55F * scatter;
-                        sg = sg * absorbG + wg * 0.55F * scatter;
-                        sb = sb * absorbB + wb * 0.55F * scatter;
+                    if (fluidTop && !this.outHit && transmittance == 1.0F) {
+                        int bank = this.sampleBank(bx, by, bz, h, rz - t * cos - bz);
+                        if (bank >= 0) {
+                            // 复用岸壁的侧色、遮蔽和光照，采样露出部分的中点。
+                            this.outExtraBankRow = true;
+                            stateId = bank;
+                            kind = IsoBlockLooks.SOLID;
+                            hitY = by + 0.5 * (h + this.looks.topHeight(bank));
+                            hitTop = false;
+                            bz--;
+                            t = tMaxZ;
+                        }
                     }
-
-                    this.outR = accR + transmittance * sr;
-                    this.outG = accG + transmittance * sg;
-                    this.outB = accB + transmittance * sb;
-                    this.outHit = true;
+                }
+                if (surface && kind != IsoBlockLooks.WATER) {
+                    double hitZ = rz - t * cos;
+                    float[] albedo = this.blockAlbedo(stateId, bx, bz, hitTop);
+                    this.trackEmitter(stateId);
+                    if (!this.outHit) {
+                        this.recordSurface(by, bz, (float) hitY, hitTop, t);
+                        this.outSoil = this.smooth && (stateId == this.dirtId
+                                || this.looks.tint(stateId) == IsoBlockLooks.TINT_GRASS);
+                    }
+                    float shade = Math.max(this.surfaceShade(bx, by, bz, hitTop, stateId), this.outEmission / 15.0F);
+                    if (kind == IsoBlockLooks.SOLID && waterDist == 0 && this.outEmission == 0) {
+                        this.outOcclusion = this.packOcclusion((float) (hitTop ? hitZ - bz : hitY - by), transmittance);
+                    }
+                    if (kind == IsoBlockLooks.CROP && hitTop && waterDist == 0 && transmittance == 1) {
+                        shade *= this.fieldShade(bx, by, bz, hitZ - bz);
+                    }
+                    this.shadeLayer(albedo, shade, waterDist, bx, bz);
+                    this.outR = accR + transmittance * albedo[0];
+                    this.outG = accG + transmittance * albedo[1];
+                    this.outB = accB + transmittance * albedo[2];
                     this.outDepth = (float) t;
-                    this.outWater = waterDist;
-                    this.outSurfaceY = waterTopY != Integer.MIN_VALUE ? waterTopY : by;
-                    this.outSurfaceZ = waterTopY != Integer.MIN_VALUE ? waterTopZ : bz;
                     return;
                 } else if (kind == IsoBlockLooks.WATER) {
-                    double nextT = Math.min(tMaxY, tMaxZ);
-                    if (waterTopY == Integer.MIN_VALUE) {
-                        waterTopY = by;
-                        waterTopZ = bz;
+                    if (!this.outHit) {
+                        this.recordSurface(by, bz, (float) hitY, hitTop, t);
                     }
-                    waterDist += (float) Math.max(0.0, nextT - t);
-                } else if (kind == IsoBlockLooks.GLASS || kind == IsoBlockLooks.PLANT) {
-                    float alpha = kind == IsoBlockLooks.GLASS ? 0.35F : 0.45F;
-                    float[] albedo = this.blockAlbedo(stateId, bx, bz, hitTop);
-                    float light = 0.85F;
-                    accR += transmittance * alpha * albedo[0] * light;
-                    accG += transmittance * alpha * albedo[1] * light;
-                    accB += transmittance * alpha * albedo[2] * light;
+                    float distance = (float) Math.max(0.0, Math.min(tMaxY, tMaxZ) - t);
+                    waterDist += distance;
+                    this.outThickness += distance;
+                } else if (kind == IsoBlockLooks.TRANSLUCENT || kind == IsoBlockLooks.GLASS
+                        || kind == IsoBlockLooks.PLANT) {
+                    float alpha;
+                    int layerZ = bz;
+                    if (kind == IsoBlockLooks.TRANSLUCENT) {
+                        // 连续同材质只在入射面取色一次。停在最后一格，交给下方公共步进跨出边界。
+                        double end = Math.min(tMaxY, tMaxZ);
+                        int layerY = by;
+                        while (end - t < MapTranslucency.MAX_DISTANCE) {
+                            if (tMaxY < tMaxZ) {
+                                if (this.stateIdAt(bx, by - 1, bz) != stateId) break;
+                                by--;
+                                tMaxY += invSin;
+                            } else {
+                                if (this.stateIdAt(bx, by, bz - 1) != stateId) break;
+                                bz--;
+                                tMaxZ += invCos;
+                            }
+                            end = Math.min(tMaxY, tMaxZ);
+                        }
+                        double distance = Math.max(0.0, end - t);
+                        alpha = this.looks.opacity(stateId, distance);
+                        if (!this.outHit && alpha > 0.0F) {
+                            this.recordSurface(layerY, layerZ, (float) (ry - t * sin), hitTop, t);
+                        }
+                        this.outThickness += (float) distance;
+                    } else {
+                        alpha = kind == IsoBlockLooks.GLASS ? 0.35F : 0.45F;
+                    }
+                    float[] albedo = this.blockAlbedo(stateId, bx, layerZ, hitTop);
+                    if (kind == IsoBlockLooks.TRANSLUCENT && this.outTint == 0) {
+                        this.outTint = this.looks.lightTint(stateId);
+                    }
+                    this.trackEmitter(stateId);
+                    if (this.outEmission > 0 && !this.outHit) {
+                        this.recordSurface(by, layerZ, (float) (ry - t * sin), hitTop, t);
+                    }
+                    this.shadeLayer(albedo, 0.85F, waterDist, bx, layerZ);
+                    float weight = transmittance * alpha;
+                    accR += weight * albedo[0];
+                    accG += weight * albedo[1];
+                    accB += weight * albedo[2];
                     transmittance *= (1.0F - alpha);
                     if (transmittance < 0.04F) {
+                        if (!this.outHit) {
+                            this.recordSurface(by, bz, (float) (ry - t * sin), hitTop, t);
+                        }
                         this.outR = accR;
                         this.outG = accG;
                         this.outB = accB;
-                        this.outHit = true;
                         this.outDepth = (float) t;
-                        this.outWater = waterDist;
-                        this.outSurfaceY = by;
-                        this.outSurfaceZ = bz;
                         return;
                     }
                 }
@@ -363,15 +496,65 @@ public final class IsoTileBaker {
             this.outR = accR + transmittance * wr;
             this.outG = accG + transmittance * wg;
             this.outB = accB + transmittance * wb;
-            this.outHit = true;
             this.outDepth = (float) t;
-            this.outWater = waterDist;
-            this.outSurfaceY = waterTopY;
-            this.outSurfaceZ = waterTopZ;
+        } else if (this.outHit) {
+            // 悬空玻璃或壳层边界没有底色，按已采集的层归一化，不能把整列当成未探索。
+            float scale = 1.0F / (1.0F - transmittance);
+            this.outR = accR * scale;
+            this.outG = accG * scale;
+            this.outB = accB * scale;
         }
     }
 
-    private float[] blockAlbedo(int stateId, int worldX, int worldZ, boolean hitTop) {
+    /// 与原版流体高度规则一致。源头和流动状态的方块 ID 可以不同。
+    private boolean sameFluidAbove(int id, int x, int y, int z) {
+        int above = this.stateIdAt(x, y + 1, z);
+        if (above < 0 || above == this.looks.airId) return false;
+        if (above == id) return true;
+        return Block.BLOCK_STATE_REGISTRY.byId(id).getFluidState()
+                .is(Block.BLOCK_STATE_REGISTRY.byId(above).getFluidState().getType());
+    }
+
+    /// 拾取和日照采用最前方表面，描边使用透光层后的地形深度。
+    private void recordSurface(int y, int z, float hitY, boolean top, double depth) {
+        this.outHit = true;
+        this.outTop = top;
+        this.outHitY = hitY;
+        this.outDepth = (float) depth;
+        this.outSurfaceY = y;
+        this.outSurfaceZ = z;
+    }
+
+    /// 每层只受它前方的水体影响，避免把水下玻璃叠在水面上。
+    private void shadeLayer(float[] rgb, float shade, float waterDist, int bx, int bz) {
+        rgb[0] *= shade;
+        rgb[1] *= shade;
+        rgb[2] *= shade;
+        if (waterDist <= 0.0F) return;
+        int water = this.biomeTints(bx, bz)[IsoBlockLooks.TINT_WATER];
+        int offset = ((int) (waterDist * 4) & 31) * 6;
+        float[] factors = this.waterFactors;
+        if (factors[offset] != waterDist) {
+            factors[offset] = waterDist;
+            factors[offset + 1] = (float) Math.exp(-waterDist * 0.42);
+            factors[offset + 2] = (float) Math.exp(-waterDist * 0.16);
+            factors[offset + 3] = (float) Math.exp(-waterDist * 0.09);
+            factors[offset + 4] = 1.0F - (float) Math.exp(-waterDist * 0.22);
+            float depth = Math.min(1.0F, waterDist / 9.0F);
+            factors[offset + 5] = 0.86F * (1.0F - depth * depth * (3.0F - 2.0F * depth));
+        }
+        // 在水深吸收之前收窄浅滩底材的色差。保留光程和阴影带来的明暗变化。
+        float blend = factors[offset + 5];
+        rgb[0] += (0.23F * shade - rgb[0]) * blend;
+        rgb[1] += (0.34F * shade - rgb[1]) * blend;
+        rgb[2] += (0.41F * shade - rgb[2]) * blend;
+        float scatter = factors[offset + 4];
+        rgb[0] = rgb[0] * factors[offset + 1] + SRGB_TO_LINEAR[(water >> 16) & 255] * 0.55F * scatter;
+        rgb[1] = rgb[1] * factors[offset + 2] + SRGB_TO_LINEAR[(water >> 8) & 255] * 0.55F * scatter;
+        rgb[2] = rgb[2] * factors[offset + 3] + SRGB_TO_LINEAR[water & 255] * 0.55F * scatter;
+    }
+
+    float[] blockAlbedo(int stateId, int worldX, int worldZ, boolean hitTop) {
         int base = hitTop ? this.looks.top(stateId) : this.looks.side(stateId);
         int tinted = hitTop ? this.looks.topTinted(stateId) : this.looks.sideTinted(stateId);
         float weight = hitTop ? this.looks.topTintWeight(stateId) : this.looks.sideTintWeight(stateId);
@@ -395,89 +578,368 @@ public final class IsoTileBaker {
             g = g * inv + tg * weight;
             b = b * inv + tb * weight;
         }
-        return new float[] { r, g, b };
+        this.albedo[0] = r;
+        this.albedo[1] = g;
+        this.albedo[2] = b;
+        return this.albedo;
     }
 
-    private float[] shadeSurface(int bx, int by, int bz, double hitY, double hitZ,
-            boolean hitTop, float emission) {
-        double lambert = hitTop ? 1.0 : Math.max(0.0, SUN_Z / SUN_Y);
-        int ox = bx;
+    /// 朝向镜头的北岸至少显示一行侧面。用当前采样点到岸顶的投影距离判断上一行是否已命中岸壁，
+    /// 不依赖瓦片内上一行的内容。仅当实际落差小于一行且整段被跳过时补绘。
+    private int sampleBank(int x, int y, int z, float height, double localZ) {
+        boolean north = false;
+        if (localZ < 2 * TOP_PIXEL_WIDTH) {
+            int id = this.stateIdAt(x, y, z - 1);
+            if (id >= 0 && this.looks.kind(id) == IsoBlockLooks.SOLID && this.looks.topHeight(id) > height) {
+                double rise = this.looks.topHeight(id) - height;
+                double rows = (localZ * IsoProjection.SIN + rise * IsoProjection.COS) * IsoProjection.PIXELS_PER_UNIT;
+                north = localZ < TOP_PIXEL_WIDTH;
+                if (rows < 2 && !this.isSolid(x, y + 1, z - 1)) {
+                    if (rows < 1) return id;
+                    // 若上一行补了侧面，接触阴影随之顺延一行。
+                    north = true;
+                }
+            }
+        }
+        int edges = 0;
+        if (this.aboveFluid(x - 1, y, z, height)) edges |= 1;
+        if (this.aboveFluid(x + 1, y, z, height)) edges |= 2;
+        if (north || (localZ > 1 - TOP_PIXEL_WIDTH && this.aboveFluid(x, y, z + 1, height))) {
+            edges = 4;
+        }
+        if (edges != 0) this.outSurfaceEdge = (FLUID_RIM_INK << 3) | edges;
+        return -1;
+    }
+
+    private boolean aboveFluid(int x, int y, int z, float height) {
+        int id = this.stateIdAt(x, y, z);
+        return id >= 0 && this.looks.kind(id) == IsoBlockLooks.SOLID && this.looks.topHeight(id) > height;
+    }
+
+    /// 田内仅用微弱明暗表现平行的垄沟，田块外缘复用地形描边。邻接判断使用世界坐标。
+    private float fieldShade(int x, int y, int z, double localZ) {
+        int edges = 0;
+        if (!this.isCrop(x - 1, y, z)) edges |= 1;
+        if (!this.isCrop(x + 1, y, z)) edges |= 2;
+        if (localZ < TOP_PIXEL_WIDTH && !this.isCrop(x, y, z - 1)) edges = 4;
+        if (edges != 0) this.outSurfaceEdge = (7 << 3) | edges;
+        return localZ < TOP_PIXEL_WIDTH ? 0.77F : 1.0F;
+    }
+
+    private boolean isCrop(int x, int y, int z) {
+        int id = this.stateIdAt(x, y, z);
+        return id >= 0 && this.looks.kind(id) == IsoBlockLooks.CROP;
+    }
+
+    /// 烘焙与时间无关的角落遮蔽、天光、朝向和高度。直射光在显示时统一计算。
+    private float surfaceShade(int bx, int by, int bz, boolean hitTop, int id) {
+        if (by == this.lastShadeY && bz == this.lastShadeZ && hitTop == this.lastShadeTop) {
+            return this.lastShade;
+        }
         int oy = hitTop ? by + 1 : by;
         int oz = hitTop ? bz : bz + 1;
-
-        boolean shadowed = lambert > 0.0 && this.castShadowRay(bx + 0.5, hitY + 0.05, hitZ + 0.05);
-        float ao = this.cornerOcclusion(ox, oy, oz, hitTop);
-        float sky = this.skyVisibility(ox, oy, oz);
-
-        float aoSun = Math.max(0.0F, 1.0F - CORNER_OCCLUSION * (1.0F - ao));
-        float aoSky = Math.min(ao, aoSun);
-        float direct = lambert > 0.0 && !shadowed ? (float) (SUN_STRENGTH * lambert) * aoSun : 0.0F;
-        float ambient = AMBIENT * aoSky * (1.0F - SKY_OCCLUSION * (1.0F - (0.15F + 0.85F * sky)));
-
-        float r = ambient * SHADOW_TINT[0] + direct * SUN_TINT[0];
-        float g = ambient * SHADOW_TINT[1] + direct * SUN_TINT[1];
-        float b = ambient * SHADOW_TINT[2] + direct * SUN_TINT[2];
-
-        float above = (float) Math.clamp((by - 64.0) / 64.0, -1.0, 1.0);
-        float heightFactor = 1.0F + HEIGHT_SHADE * above;
-        r *= heightFactor;
-        g *= heightFactor;
-        b *= heightFactor;
-
-        if (emission > 0.0F) {
-            float glow = 0.35F + emission * 0.85F;
-            r = Math.max(r, glow);
-            g = Math.max(g, glow);
-            b = Math.max(b, glow);
-        }
-        float facing = hitTop ? 1.0F : SIDE_DARKEN;
-        return new float[] { r * facing, g * facing, b * facing };
-    }
-
-    private boolean castShadowRay(double sx, double sy, double sz) {
-        double x = sx + SUN_X * 0.5;
-        double y = sy + SUN_Y * 0.5;
-        double z = sz + SUN_Z * 0.5;
-        for (int i = 0; i < SHADOW_STEPS; i++) {
-            int iy = (int) Math.floor(y);
-            if (iy >= this.maxY) {
-                return false;
-            }
-            if (this.isSolid((int) Math.floor(x), iy, (int) Math.floor(z))) {
-                return true;
-            }
-            x += SUN_X;
-            y += SUN_Y;
-            z += SUN_Z;
-        }
-        return false;
-    }
-
-    private float cornerOcclusion(int ox, int oy, int oz, boolean hitTop) {
-        int occluders = 0;
-        if (hitTop) {
-            if (this.isSolid(ox - 1, oy, oz)) occluders++;
-            if (this.isSolid(ox + 1, oy, oz)) occluders++;
-            if (this.isSolid(ox, oy, oz - 1)) occluders++;
-            if (this.isSolid(ox, oy, oz + 1)) occluders++;
+        float occlusion = 1.0F;
+        float sky = 1.0F;
+        if (hitTop && this.aboveNeighbors(bx, oy, oz)) {
+            this.aoCenter = 0;
         } else {
-            if (this.isSolid(ox - 1, oy, oz)) occluders++;
-            if (this.isSolid(ox + 1, oy, oz)) occluders++;
-            if (this.isSolid(ox, oy - 1, oz)) occluders++;
-            if (this.isSolid(ox, oy + 1, oz)) occluders++;
+            occlusion -= CORNER_OCCLUSION * (1.0F - this.sampleOcclusion(bx, oy, oz, hitTop));
+            // 电影级由半球采样单独遮蔽环境光，避免把天光遮蔽重复乘到直射光和反弹光上。
+            if (this.cinematic == null && this.scene == null) sky = this.skyVisibility(bx, oy, oz);
         }
-        int idx = Math.clamp(3 - occluders, 0, 3);
-        return AO_LEVELS[idx];
+        float height = 1.0F + HEIGHT_SHADE * Math.clamp((by - 64) / 64.0F, -1.0F, 1.0F);
+        float local = hitTop ? occlusion : occlusion * SIDE_DARKEN;
+        if (this.smooth && this.looks.tint(id) == IsoBlockLooks.TINT_GRASS) {
+            local = this.grassRelief(bx, by + 1, bz, id, local);
+        }
+        float shade = local * (1.0F - SKY_OCCLUSION * (1.0F - sky)) * height;
+        this.lastShadeTop = hitTop;
+        this.lastShadeY = by;
+        this.lastShadeZ = bz;
+        this.lastShade = shade;
+        return shade;
+    }
+
+    /// 复用日照剖面估计草坡走向。坡上以较大范围的西北向晕渲取代部分逐格遮蔽，
+    /// 平地保留原有阴影。只改变底色明暗，方块侧面、动态投影和拾取坐标保持独立。
+    private float grassRelief(int x, int y, int z, int id, float local) {
+        int radius = SLOPE_RADIUS;
+        float west = this.grassRise(x - radius, y, z, id);
+        float east = this.grassRise(x + radius, y, z, id);
+        float north = this.grassRise(x, y, z - radius, id);
+        float south = this.grassRise(x, y, z + radius, id);
+        float dx = (east - west) / (2 * radius);
+        float dz = (south - north) / (2 * radius);
+        float slope = Math.min(1.0F, Math.abs(dx) + Math.abs(dz));
+        float relief = Math.clamp(1.0F + 0.65F * dx + 0.55F * dz, 0.58F, 1.6F);
+        return (local + (1.0F - local) * (0.65F * slope)) * relief;
+    }
+
+    /// 缺失列、屋顶和树冠不参与地形梯度，陡崖的影响限制在 45°。
+    private float grassRise(int x, int y, int z, int id) {
+        int column = x - this.tileU * WIDTH + SHADOW_REACH;
+        float top = this.heightRow(z)[column];
+        if (top == y || top != (int) top || this.stateIdAt(x, (int) top - 1, z) != id) return 0.0F;
+        return Math.clamp(top - y, -SLOPE_RADIUS, SLOPE_RADIUS);
+    }
+
+    private void trackEmitter(int id) {
+        int emission = this.looks.emission(id);
+        if (emission > this.outEmission) {
+            this.outEmission = emission;
+            if (this.outTint == 0) this.outTint = this.looks.lightTint(id);
+        }
+    }
+
+    private int blockLight(int x, int y, int z) {
+        CachedChunk c = this.chunk(x >> 4, z >> 4);
+        if (c == null) return 0;
+        if (c.shell != null) return c.shell.blockLightAt(x, y, z);
+        int h = c.flat.heightAt(x & 15, z & 15);
+        return y == h + 1 ? c.flat.blockLightAt(x & 15, z & 15) : 0;
+    }
+
+    /// 沿真实光照的上升方向找最近的染色玻璃或光源，不额外模拟传播，不改变亮度和遮挡。
+    /// 只为较亮区域追踪，亮度严格递增，最多走 8 格。优先取上方，保留吊灯的颜色。
+    private int incidentTint(int x, int y, int z, int light) {
+        if (light < 7) return 0;
+        while (true) {
+            int id = this.stateIdAt(x, y, z);
+            if (id >= 0 && id != this.looks.airId) {
+                this.looks.ensure(id);
+                int tint = this.looks.lightTint(id);
+                if (tint != 0 || this.looks.emission(id) >= light) return tint;
+            }
+            if (light == 15) return 0;
+            int next;
+            if ((next = this.blockLight(x, y + 1, z)) > light) y++;
+            else if ((next = this.blockLight(x, y, z - 1)) > light) z--;
+            else if ((next = this.blockLight(x, y, z + 1)) > light) z++;
+            else if ((next = this.blockLight(x - 1, y, z)) > light) x--;
+            else if ((next = this.blockLight(x + 1, y, z)) > light) x++;
+            else if ((next = this.blockLight(x, y - 1, z)) > light) y--;
+            else return 0;
+            light = next;
+        }
+    }
+
+    /// 东西方向各记录一个遮挡仰角。太阳沿 X 轴运行，时间变化只需比较角度，无需重烘焙。
+    /// 水体以水面接收投影，侧面从朝向镜头的相邻列取样，避免自身遮挡。
+    private int lightAt(int bx, int x) {
+        int z = this.outSurfaceZ + (this.outTop ? 0 : 1);
+        int emission = this.outEmission * 17 << 24;
+        int face;
+        if (this.outTop && z == this.lastLightZ && this.outHitY == this.lastLightY) {
+            face = this.lastLight;
+        } else {
+            int sampleY = this.outSurfaceY + (this.outTop ? 1 : 0);
+            int level = this.blockLight(bx, sampleY, z);
+            int tint = this.incidentTint(bx, sampleY, z, level);
+            int sun = this.sunlight(x, z);
+            if (level > 0) sun &= 0xFFFF;
+            face = sun | ((level | (tint << 4) | (this.outTop ? 128 : 0)) << 16);
+            if (this.outTop) {
+                this.lastLightZ = z;
+                this.lastLightY = this.outHitY;
+                this.lastLight = face;
+            }
+        }
+        // 自发光优先于日照滤色。普通光源和玻璃投影互斥，共用 A 通道。
+        if (emission != 0 && (face >>> 24) != 0) face &= 0x8FFFFF;
+        if (this.outTint != 0 && (this.outEmission > 0 || (face & 0xF0000) != 0)) {
+            face = (face & ~0x700000) | (this.outTint << 20);
+        }
+        return face | emission;
+    }
+
+    private float[] heightRow(int z) {
+        int row = z - (this.firstChunkZ << 4);
+        float[] heights = this.horizons[row];
+        if (heights == null) {
+            heights = new float[WIDTH + 2 * SHADOW_REACH];
+            int startX = this.tileU * WIDTH - SHADOW_REACH;
+            float highest = Float.NEGATIVE_INFINITY;
+            for (int i = 0; i < heights.length; i++) {
+                heights[i] = this.blockerHeight(startX + i, z, row, i);
+                highest = Math.max(highest, heights[i]);
+            }
+            this.horizons[row] = heights;
+            this.horizonMax[row] = highest;
+        }
+        return heights;
+    }
+
+    float columnTop(int x, int z) {
+        return this.heightRow(z)[x - this.tileU * WIDTH + SHADOW_REACH];
+    }
+
+    /// 4×4 列共用的保守高度上界，包含倾斜光线在 Z 轴的偏移。
+    float maximumTop(int x, int z, int radius, int spread) {
+        int first = x - this.tileU * WIDTH + SHADOW_REACH - radius;
+        int end = first + 2 * radius + 4;
+        float highest = Float.NEGATIVE_INFINITY;
+        for (int row = z - spread; row <= z + 3 + spread; row++) {
+            float[] heights = this.heightRow(row);
+            for (int i = first; i < end; i++) {
+                highest = Math.max(highest, heights[i]);
+            }
+        }
+        return highest;
+    }
+
+    private int sunlight(int x, int z) {
+        int row = z - (this.firstChunkZ << 4);
+        float[] heights = this.heightRow(z);
+        int center = x + SHADOW_REACH;
+        float y = this.outHitY + 0.01F;
+        int[] filters = this.sunFilters[row];
+        int filter = filters == null ? 0 : sunFilter(filters, center, y);
+        if (this.scene != null || this.cinematic != null || this.horizonMax[row] <= y) return filter;
+        int east = horizon(heights, center, 1, y);
+        int west = horizon(heights, center, -1, y);
+        return east | (west << 8) | filter;
+    }
+
+    /// 复用东西日照剖面，只有染色玻璃所在行才走此路径。取最近的同色玻璃带，
+    /// 把太阳穿过它的仰角区间编码在 A 的两个半字节中，朝西时反序，跨天顶时取对称近似。
+    static int sunFilter(int[] row, int center, float y) {
+        int reach = Math.min(SKY_REACH, Math.min(center, row.length - center - 1));
+        for (int distance = 0; distance <= reach; distance++) {
+            int side = 1;
+            int filter = row[center + distance];
+            if (filter == 0 || (filter >> 3) + 1 <= y) {
+                filter = row[center - distance];
+                if (filter == 0 || (filter >> 3) + 1 <= y) continue;
+                side = -1;
+            }
+            float rise = Math.max(0, (filter >> 3) - y);
+            if (rise > SKY_REACH) continue;
+            int far = distance;
+            while (far < reach && row[center + (far + 1) * side] == filter) far++;
+            int low = Math.round(15 * rise / (rise + far + 0.5F));
+            int high = distance == 0 ? 15 : Math.min(14, Math.round(15 * (rise + 1) / (rise + distance + 0.5F)));
+            low = Math.min(low, high - 1);
+            int interval = side > 0 ? (low << 4) | high : (high << 4) | low;
+            return (interval << 24) | ((filter & 7) << 20);
+        }
+        return 0;
+    }
+
+    /// 斜率 m 用 m/(1+m) 编码，近地平线和近天顶均有精度。255 表示头顶有遮挡。
+    private static int horizon(float[] heights, int center, int step, float y) {
+        if (heights[center] > y) {
+            return 255;
+        }
+        float slope = 0.0F;
+        for (int distance = 1; distance <= SHADOW_REACH; distance++) {
+            float rise = heights[center + distance * step] - y;
+            float run = distance - 0.5F;
+            if (rise > slope * run) {
+                slope = rise / run;
+            }
+        }
+        return Math.min(254, Math.round(255.0F * slope / (1.0F + slope)));
+    }
+
+    private float blockerHeight(int x, int z, int row, int column) {
+        CachedChunk c = this.chunk(x >> 4, z >> 4);
+        if (c == null) {
+            return Float.NEGATIVE_INFINITY;
+        }
+        int lx = x & 15;
+        int lz = z & 15;
+        int top = c.shell != null ? c.maxY : c.flat.heightAt(lx, lz);
+        int floor = c.shell != null ? c.shell.floorY() : top - 24;
+        floor = Math.max(this.minY, floor);
+        for (int y = Math.min(this.maxY - 1, top); y >= floor; y--) {
+            int id = c.shell != null ? c.shell.stateIdAt(lx, y, lz, this.looks.airId)
+                    : this.flatStateIdAt(c.flat, lx, y, lz);
+            if (id == this.looks.airId) continue;
+            byte kind = this.looks.kind(id);
+            if (kind == IsoBlockLooks.SOLID) return y + this.looks.topHeight(id);
+            if (kind == IsoBlockLooks.TRANSLUCENT && this.looks.lightTint(id) != 0) {
+                if (this.sunFilters[row] == null) this.sunFilters[row] = new int[WIDTH + 2 * SHADOW_REACH];
+                this.sunFilters[row][column] = (y << 3) | this.looks.lightTint(id);
+            }
+        }
+        return Float.NEGATIVE_INFINITY;
+    }
+
+    /// 天光的八格半径覆盖整个 AO 邻域。开阔顶面只看至多四个区块的高度上界。
+    boolean aboveNeighbors(int x, int y, int z) {
+        for (int cz = (z - SKY_REACH) >> 4; cz <= (z + SKY_REACH) >> 4; cz++) {
+            for (int cx = (x - SKY_REACH) >> 4; cx <= (x + SKY_REACH) >> 4; cx++) {
+                CachedChunk c = this.chunk(cx, cz);
+                if (c != null && c.maxY >= y) return false;
+            }
+        }
+        return true;
+    }
+
+    /// 在命中面的局部坐标中采样。U 向东，V 在顶面向南、侧面向上。
+    /// 将八方向权重 (1 + du*u)(1 + dv*v) 展开，后续子像素只需插值。
+    private float sampleOcclusion(int x, int y, int z, boolean top) {
+        float west = this.directionOcclusion(x, y, z, top, -1, 0);
+        float east = this.directionOcclusion(x, y, z, top, 1, 0);
+        float low = this.directionOcclusion(x, y, z, top, 0, -1);
+        float high = this.directionOcclusion(x, y, z, top, 0, 1);
+        float lowWest = this.directionOcclusion(x, y, z, top, -1, -1) * AO_DIAGONAL;
+        float lowEast = this.directionOcclusion(x, y, z, top, 1, -1) * AO_DIAGONAL;
+        float highWest = this.directionOcclusion(x, y, z, top, -1, 1) * AO_DIAGONAL;
+        float highEast = this.directionOcclusion(x, y, z, top, 1, 1) * AO_DIAGONAL;
+        this.aoCenter = west + east + low + high + lowWest + lowEast + highWest + highEast;
+        this.aoU = east - west + lowEast - lowWest + highEast - highWest;
+        this.aoV = high - low + highEast + highWest - lowEast - lowWest;
+        this.aoUV = highEast - highWest - lowEast + lowWest;
+
+        // 保留少量紧贴方块的底色遮蔽，只有直接相邻的实体才会返回 1。
+        int neighbors = (west == 1 ? 1 : 0) + (east == 1 ? 1 : 0) + (low == 1 ? 1 : 0) + (high == 1 ? 1 : 0);
+        return AO_LEVELS[Math.max(0, 3 - neighbors)];
+    }
+
+    /// 同方向只保留最强遮挡。依权重从大到小检查，近处实心墙后方无需再查。
+    private float directionOcclusion(int x, int y, int z, boolean top, int du, int dv) {
+        int dy = top ? 0 : dv;
+        int dz = top ? dv : 0;
+        int ny = top ? 1 : 0;
+        int nz = top ? 0 : 1;
+        x += du;
+        y += dy;
+        z += dz;
+        if (this.isSolid(x, y, z)) return 1.0F;
+        if (this.isSolid(x, y + ny, z + nz) || this.isSolid(x, y + 2 * ny, z + 2 * nz)) return 0.70F;
+        x += du;
+        y += dy;
+        z += dz;
+        if (this.isSolid(x, y + ny, z + nz) || this.isSolid(x, y + 2 * ny, z + 2 * nz)) return 0.47F;
+        boolean step = this.isSolid(x, y, z);
+        x += du;
+        y += dy;
+        z += dz;
+        if (this.isSolid(x, y + ny, z + nz) || this.isSolid(x, y + 2 * ny, z + 2 * nz)) return 0.20F;
+        if (step) return 0.18F;
+        return this.isSolid(x, y, z) ? 0.05F : 0;
+    }
+
+    /// 两端各 4 位，最大遮蔽 1/3。横向插值在着色器完成，无须增加纹理宽度。
+    private int packOcclusion(float localV, float transmittance) {
+        if (this.aoCenter == 0) return 0;
+        float v = (localV - 0.5F) * AO_GRADIENT;
+        float center = this.aoCenter + v * this.aoV;
+        float half = (this.aoU + v * this.aoUV) * (0.5F * AO_GRADIENT);
+        float scale = AO_STRENGTH * 45.0F * transmittance;
+        int left = Math.min(15, Math.round((center - half) * scale));
+        int right = Math.min(15, Math.round((center + half) * scale));
+        return (left << 4) | right;
     }
 
     private float skyVisibility(int ox, int oy, int oz) {
         int open = 0;
         // 5 方向简化天空可见度探测（正上 + 4 斜上），兼顾质量与 CPU 速度。
-        int[][] dirs = { { 0, 1, 0 }, { 1, 1, 0 }, { -1, 1, 0 }, { 0, 1, 1 }, { 0, 1, -1 } };
-        for (int[] d : dirs) {
+        for (int[] d : SKY_DIRECTIONS) {
             boolean blocked = false;
-            for (int step = 1; step <= 8; step++) {
-                if (this.isSolid(ox + d[0] * step, oy + d[1] * step, oz + d[2] * step)) {
+            for (int step = 1; step <= SKY_REACH; step++) {
+                if (this.isSolid(ox + d[0] * step, oy + step, oz + d[1] * step)) {
                     blocked = true;
                     break;
                 }
@@ -490,11 +952,15 @@ public final class IsoTileBaker {
     }
 
     private boolean isSolid(int x, int y, int z) {
+        // 共用日照高度行，开阔地及树冠上方无需反复查询壳层；树下和挑檐下仍按实际体素判断。
+        float top = this.heightRow(z)[x - this.tileU * WIDTH + SHADOW_REACH];
+        if (top <= y) return false;
+        if (top <= y + 1) return true;
         int id = this.stateIdAt(x, y, z);
         return id >= 0 && id != this.looks.airId && this.looks.kind(id) == IsoBlockLooks.SOLID;
     }
 
-    private int stateIdAt(int x, int y, int z) {
+    int stateIdAt(int x, int y, int z) {
         if (y < this.minY || y >= this.maxY) {
             return this.looks.airId;
         }
@@ -502,13 +968,17 @@ public final class IsoTileBaker {
         if (c == null) {
             return -1;
         }
+        if (y > c.maxY) return this.looks.airId;
         int lx = x & 15;
         int lz = z & 15;
         if (c.shell != null) {
             return c.shell.stateIdAt(lx, y, lz, this.looks.airId);
         }
-        // 2D 回退模式：从 ChunkMapData 的地表高度向下挤出。
-        ChunkMapData flat = c.flat;
+        return this.flatStateIdAt(c.flat, lx, y, lz);
+    }
+
+    /// 2D 回退模式：从 ChunkMapData 的地表高度向下挤出。
+    private int flatStateIdAt(ChunkMapData flat, int lx, int y, int lz) {
         int h = flat.heightAt(lx, lz);
         if (y > h || y < h - 24) {
             return this.looks.airId;
@@ -517,14 +987,16 @@ public final class IsoTileBaker {
         if (pixel.state().isAir()) {
             return this.looks.airId;
         }
-        if (pixel.fluidDepth() > 0 && y <= h - pixel.fluidDepth()) {
-            return Block.BLOCK_STATE_REGISTRY.getId(
-                    pixel.groundState().isAir() ? Blocks.STONE.defaultBlockState() : pixel.groundState());
+        if (pixel.layerDepth() > 0 && y <= h - pixel.layerDepth()) {
+            if (pixel.groundState().isAir() && pixel.fluidDepth() > 0) {
+                return Block.BLOCK_STATE_REGISTRY.getId(Blocks.STONE.defaultBlockState());
+            }
+            return Block.BLOCK_STATE_REGISTRY.getId(pixel.groundState());
         }
         return Block.BLOCK_STATE_REGISTRY.getId(pixel.state());
     }
 
-    private int[] biomeTints(int worldX, int worldZ) {
+    int[] biomeTints(int worldX, int worldZ) {
         CachedChunk c = this.chunk(worldX >> 4, worldZ >> 4);
         String biomeId = "minecraft:plains";
         if (c != null) {
@@ -537,7 +1009,11 @@ public final class IsoTileBaker {
                 }
             }
         }
-        return this.biomeTintCache.computeIfAbsent(biomeId, this::resolveBiomeTints);
+        if (biomeId != this.lastBiomeId) {
+            this.lastBiomeId = biomeId;
+            this.lastTints = this.biomeTintCache.computeIfAbsent(biomeId, this::resolveBiomeTints);
+        }
+        return this.lastTints;
     }
 
     private int[] resolveBiomeTints(String biomeId) {
@@ -571,9 +1047,10 @@ public final class IsoTileBaker {
     }
 
     private @Nullable CachedChunk chunk(int cx, int cz) {
-        long key = ChunkPos.pack(cx, cz);
-        if (this.chunkCache.containsKey(key)) {
-            return this.chunkCache.get(key);
+        int index = (cz - this.firstChunkZ) * this.chunkColumns + cx - this.firstChunkX;
+        CachedChunk cached = this.chunkCache[index];
+        if (cached != null) {
+            return cached == MISSING ? null : cached;
         }
         IsoChunkShell shell = this.lookup.isoChunk(cx, cz);
         CachedChunk result = null;
@@ -591,11 +1068,11 @@ public final class IsoTileBaker {
                 result = new CachedChunk(null, flat, maxH);
             }
         }
-        this.chunkCache.put(key, result);
+        this.chunkCache[index] = result == null ? MISSING : result;
         return result;
     }
 
-    private static int gradeToAbgr(float r, float g, float b) {
+    private static int gradeToAbgr(float r, float g, float b, int marker) {
         r *= EXPOSURE;
         g *= EXPOSURE;
         b *= EXPOSURE;
@@ -606,37 +1083,48 @@ public final class IsoTileBaker {
         int sr = LINEAR_TO_SRGB[(int) (Math.clamp(r, 0.0F, 1.0F) * 4095.0F)];
         int sg = LINEAR_TO_SRGB[(int) (Math.clamp(g, 0.0F, 1.0F) * 4095.0F)];
         int sb = LINEAR_TO_SRGB[(int) (Math.clamp(b, 0.0F, 1.0F) * 4095.0F)];
-        return IsoTileImage.abgr(255, sr, sg, sb);
+        return IsoTileImage.abgr(marker, sr, sg, sb);
     }
 
-    private static void applyOutlines(int[] pixels, float[] depths, float[] waters, int size) {
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                int i = y * size + x;
+    private static void applyOutlines(int[] pixels, float[] depths, float[] thicknesses, boolean[] soil) {
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = 0; x < WIDTH; x++) {
+                int i = y * WIDTH + x;
                 float here = depths[i];
                 if (Float.isNaN(here)) {
                     continue;
                 }
-                boolean edge = (x > 0 && isNearer(depths[i - 1], here))
-                        || (x + 1 < size && isNearer(depths[i + 1], here))
-                        || (y > 0 && isNearer(depths[i - size], here))
-                        || (y + 1 < size && isNearer(depths[i + size], here));
-                if (!edge) {
-                    continue;
+                float left = x > 0 ? edgeStrength(depths, soil, i, i - 1) : 0;
+                float right = x + 1 < WIDTH ? edgeStrength(depths, soil, i, i + 1) : 0;
+                float top = y > 0 ? edgeStrength(depths, soil, i, i - WIDTH) : 0;
+                float bottom = y + 1 < HEIGHT ? edgeStrength(depths, soil, i, i + WIDTH) : 0;
+                float vertical = Math.max(top, bottom);
+                float strength = Math.max(vertical, Math.max(left, right));
+                if (strength == 0) continue;
+                // 每像素只存一档强度，转角处优先保留较深的轮廓。左右描边只占 1/4 格。
+                int edges = vertical == strength ? 4 : (left == strength ? 1 : 0) | (right == strength ? 2 : 0);
+                float fade = (float) Math.exp(-thicknesses[i] / OUTLINE_DEPTH_FADE);
+                int marker = pixels[i] >>> 24;
+                int ink = Math.round(OUTLINE * strength * fade * 31);
+                // 水下地形的轮廓不能擦掉液面的接触边。农田等其他描边保持原有优先级。
+                if ((marker & 127) >> 3 == FLUID_RIM_INK) {
+                    edges |= marker & 7;
+                    ink = Math.max(ink, FLUID_RIM_INK);
                 }
-                float fade = waters[i] > 0.0F ? (float) Math.exp(-waters[i] / OUTLINE_WATER_FADE) : 1.0F;
-                float keep = 1.0F - OUTLINE * fade;
-                int abgr = pixels[i];
-                int r = (int) ((abgr & 0xFF) * keep);
-                int g = (int) (((abgr >> 8) & 0xFF) * keep);
-                int b = (int) (((abgr >> 16) & 0xFF) * keep);
-                pixels[i] = (abgr & 0xFF000000) | (b << 16) | (g << 8) | r;
+                if (ink > 0) {
+                    int flags = marker == 255 ? 0 : marker & SPECIAL_LIGHT;
+                    pixels[i] = (pixels[i] & 0xFFFFFF) | ((flags | (ink << 3) | edges) << 24);
+                }
             }
         }
     }
 
-    private static boolean isNearer(float neighbor, float here) {
-        return !Float.isNaN(neighbor) && here - neighbor > OUTLINE_DEPTH;
+    /// 只淡化连续草坡上的小落差，保留陡崖、建筑和树冠的剪影。
+    private static float edgeStrength(float[] depths, boolean[] soil, int here, int neighbor) {
+        float gap = depths[here] - depths[neighbor];
+        if (Float.isNaN(gap) || gap <= OUTLINE_DEPTH) return 0.0F;
+        if (!soil[here] || !soil[neighbor]) return 1.0F;
+        return Math.min(1.0F, (gap - OUTLINE_DEPTH) / 4.0F);
     }
 
     private record CachedChunk(@Nullable IsoChunkShell shell, @Nullable ChunkMapData flat, int maxY) {

@@ -1,5 +1,10 @@
 package dev.dubhe.map.iso;
 
+import dev.dubhe.map.map.RegionIndex;
+import dev.dubhe.map.map.RegionReads;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.world.level.ChunkPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,10 +21,11 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.locks.LockSupport;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -34,8 +40,9 @@ public final class IsoDimensionCache {
 
     private final Path isoDir;
     private final Object ioLock = new Object();
-    private final Map<Long, IsoChunkShell> chunks = new HashMap<>();
-    private final Map<Long, RegionFile> loadedRegions = new LinkedHashMap<>(16, 0.75F, true);
+    private final Long2ObjectOpenHashMap<IsoChunkShell> chunks = new Long2ObjectOpenHashMap<>();
+    private final RegionReads<RegionFile> reads = new RegionReads<>();
+    private final Long2ObjectLinkedOpenHashMap<RegionFile> loadedRegions = new Long2ObjectLinkedOpenHashMap<>();
     private long revision;
 
     public IsoDimensionCache(Path dimensionDir) {
@@ -50,11 +57,45 @@ public final class IsoDimensionCache {
         return this.revision;
     }
 
+    /// 仅对已就绪的区域执行采样或合并，读取中的区域不能被当作未探索区域。
+    public synchronized boolean prepare(int chunkX, int chunkZ) {
+        int rx = chunkX >> REGION_SHIFT;
+        int rz = chunkZ >> REGION_SHIFT;
+        long key = ChunkPos.pack(rx, rz);
+        if (this.loadedRegions.containsKey(key)) return true;
+        var future = this.reads.request(key, () -> this.readRegion(rx, rz));
+        if (future == null || !future.isDone()) return false;
+        this.regionFor(rx, rz);
+        return true;
+    }
+
+    /// 渲染线程查询，可在后续帧重试。
+    public synchronized Optional<IsoChunkShell> peek(int x, int z) {
+        return this.prepare(x, z) ? this.get(x, z) : Optional.empty();
+    }
+
+    /// 烘焙线程在缓存锁外等待，避免解压大区域时阻塞主线程。
+    public Optional<IsoChunkShell> forBake(int x, int z) {
+        int rx = x >> REGION_SHIFT;
+        int rz = z >> REGION_SHIFT;
+        long key = ChunkPos.pack(rx, rz);
+        while (true) {
+            CompletableFuture<RegionFile> future;
+            synchronized (this) {
+                if (this.loadedRegions.containsKey(key)) return this.get(x, z);
+                future = this.reads.request(key, () -> this.readRegion(rx, rz));
+                if (future != null && future.isDone()) return this.get(x, z);
+            }
+            if (future != null) future.join();
+            else LockSupport.parkNanos(1_000_000L);
+        }
+    }
+
     public synchronized Optional<IsoChunkShell> get(int chunkX, int chunkZ) {
         long key = ChunkPos.pack(chunkX, chunkZ);
         IsoChunkShell cached = this.chunks.get(key);
         if (cached != null) {
-            this.loadedRegions.get(ChunkPos.pack(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
+            this.loadedRegions.getAndMoveToLast(ChunkPos.pack(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
             return Optional.of(cached);
         }
         RegionFile region = this.regionFor(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
@@ -123,6 +164,14 @@ public final class IsoDimensionCache {
             this.loadedRegions = loadedRegions;
         }
 
+        public RegionIndex<IsoChunkShell> index() throws IOException {
+            return new RegionIndex<>(this.isoDir, "dat", this.loadedRegions, path -> {
+                RegionFile region = new RegionFile(path);
+                region.load();
+                return region.entries.values();
+            }, IsoChunkShell::chunkX, IsoChunkShell::chunkZ);
+        }
+
         public List<IsoChunkShell> readAll() {
             List<IsoChunkShell> all = new ArrayList<>();
             for (List<IsoChunkShell> list : this.loadedRegions.values()) {
@@ -147,15 +196,20 @@ public final class IsoDimensionCache {
         }
     }
 
-    private RegionFile regionFor(int regionX, int regionZ) {
-        long regionKey = ChunkPos.pack(regionX, regionZ);
-        RegionFile existing = this.loadedRegions.get(regionKey);
-        if (existing != null) {
-            return existing;
-        }
+    private RegionFile readRegion(int regionX, int regionZ) {
         Path path = this.isoDir.resolve("r." + regionX + "." + regionZ + ".dat");
         RegionFile region = new RegionFile(path);
         region.load();
+        return region;
+    }
+
+    private RegionFile regionFor(int regionX, int regionZ) {
+        long regionKey = ChunkPos.pack(regionX, regionZ);
+        RegionFile existing = this.loadedRegions.getAndMoveToLast(regionKey);
+        if (existing != null) {
+            return existing;
+        }
+        RegionFile region = this.reads.take(regionKey, () -> this.readRegion(regionX, regionZ));
         this.loadedRegions.put(regionKey, region);
         this.evictIfNeeded();
         return region;
@@ -181,7 +235,7 @@ public final class IsoDimensionCache {
 
     private static final class RegionFile {
         private final Path path;
-        private final Map<Integer, IsoChunkShell> entries = new HashMap<>();
+        private final Int2ObjectOpenHashMap<IsoChunkShell> entries = new Int2ObjectOpenHashMap<>();
         private boolean dirty;
 
         private RegionFile(Path path) {

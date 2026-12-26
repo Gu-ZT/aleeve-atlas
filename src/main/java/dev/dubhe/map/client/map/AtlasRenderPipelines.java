@@ -57,6 +57,13 @@ public final class AtlasRenderPipelines {
             .build();
     public static final GuiPipeline MINIMAP_GUI = GuiPipeline.of(() -> MINIMAP);
 
+    public static final RenderPipeline ISO_TERRAIN = RenderPipeline.builder(GUI_TEXTURED_SNIPPET)
+            .withLocation(AleeveAtlas.id("pipeline/iso_terrain"))
+            .withVertexShader(AleeveAtlas.id("core/iso_terrain"))
+            .withFragmentShader(AleeveAtlas.id("core/iso_terrain"))
+            .build();
+    public static final GuiPipeline ISO_TERRAIN_GUI = GuiPipeline.of(() -> ISO_TERRAIN);
+
     /// 世界地图光滑四角方向标，逆时针半臂使用空心轮廓。
     public static final RenderPipeline WORLD_COMPASS = markerPipeline(
             "world_compass", "core/world_compass");
@@ -126,6 +133,7 @@ public final class AtlasRenderPipelines {
     @SubscribeEvent
     public static void register(RegisterRenderPipelinesEvent event) {
         event.registerStaticPipeline(MINIMAP, RenderPassLayouts.COLOR_ONLY);
+        event.registerStaticPipeline(ISO_TERRAIN, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(WORLD_COMPASS, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(PLAYER_DROPLET, RenderPassLayouts.COLOR_ONLY);
         event.registerStaticPipeline(MAP_MARKER_DOT, RenderPassLayouts.COLOR_ONLY);

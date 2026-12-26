@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:dynamictransforms.glsl>
+#include <aleeve_atlas:iso_light.glsl>
 
 uniform sampler2D Sampler0;
 uniform sampler2D Sampler1;
@@ -9,8 +10,11 @@ uniform sampler2D Sampler1;
 layout(location = 0) in vec2 terrainUv;
 layout(location = 1) in vec2 point;
 layout(location = 2) flat in vec4 borderColor;
-layout(location = 3) flat in ivec2 shapeStyle;
+layout(location = 3) flat in ivec3 shapeStyle;
 layout(location = 4) flat in vec3 metrics; // 外半径、边框宽度、地形亮度
+layout(location = 5) flat in vec4 ambient;
+layout(location = 6) flat in vec4 direct;
+layout(location = 7) flat in vec4 shadow;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -54,7 +58,8 @@ void main() {
         discard;
     }
 
-    vec4 terrain = textureLod(Sampler0, terrainUv, 0.0);
+    vec4 terrain = shapeStyle.z < 0 ? textureLod(Sampler0, terrainUv, 0.0)
+                                    : isoTerrain(Sampler0, terrainUv, ambient, direct, shadow);
     terrain.rgb *= metrics.z;
     vec4 color = premultiply(terrain);
     if (width > 0.0 && inset < width + aa) {

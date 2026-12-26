@@ -50,6 +50,24 @@ public final class ClientMapManager {
     private static final int SAMPLES_PER_TICK = 4;
     /// 每 tick 最多捕获的 2.5D 壳层区块数。
     private static final int ISO_SAMPLES_PER_TICK = 3;
+    private static final int MAX_ISO_RADIUS = 12;
+    private static final int[] RINGS = ringOffsets(MAX_ISO_RADIUS);
+
+    /// 仅控制区块捕获的先后顺序，与世界地图的采样精度无关。每个坐标只走一次。
+    static int[] ringOffsets(int radius) {
+        int side = radius * 2 + 1;
+        int[] result = new int[side * side];
+        int i = 0;
+        for (int r = 0; r <= radius; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) == r) result[i++] = (dx << 16) | (dz & 0xffff);
+                }
+            }
+        }
+        return result;
+    }
+
     /// 每 tick 采样与 2.5D 壳层捕获的软时间预算（纳秒），超出后推迟到下一 tick。
     private static final long TICK_SAMPLE_BUDGET_NS = 2_000_000L;
     /// 后台磁盘写盘单线程执行器，避免周期性 GZIP 压缩阻塞客户端渲染线程。
@@ -62,11 +80,16 @@ public final class ClientMapManager {
     public static final int VIEW_CHUNK_RADIUS = 6;
     /// 待重新采样的区块：方块变更时由 {@code ClientLevelMixin} 标记。
     ///
-    /// 以 {@link ChunkPos#asLong} 编码为键。标记与消费都在客户端主线程：
+    /// 以 {@link ChunkPos#pack()} 编码为键。标记与消费都在客户端主线程：
     /// 标记来自方块更新包处理，消费来自客户端 tick，无需并发容器。
     private static final DirtyChunks DIRTY_SURFACE_CHUNKS = new DirtyChunks();
     private static final DirtyChunks DIRTY_CAVE_CHUNKS = new DirtyChunks();
     private static final DirtyChunks DIRTY_ISO_CHUNKS = new DirtyChunks();
+    private static final DirtyChunks ISO_LIGHT = new DirtyChunks();
+    private static final DirtyChunks SURFACE_LIGHT = new DirtyChunks();
+    private static final DirtyChunks CAVE_LIGHT = new DirtyChunks();
+    private static ClientLevel lightingLevel;
+    private static boolean mappingCaves;
 
     public record ViewCache(MapDimensionCache cache, boolean caveView) {
     }
@@ -198,6 +221,34 @@ public final class ClientMapManager {
         DIRTY_ISO_CHUNKS.mark(key);
     }
 
+    // 首批光照包可能在地图第一次 tick 之前抵达，换维度时不能把这批更新清掉。
+    private static void switchLightingLevel(ClientLevel level) {
+        if (lightingLevel == level) return;
+        lightingLevel = level;
+        mappingCaves = false;
+        ISO_LIGHT.clear();
+        SURFACE_LIGHT.clear();
+        CAVE_LIGHT.clear();
+    }
+
+    public static void markLightingChanged(ClientLevel level, int x, int z) {
+        if (level.getChunkSource().getChunkNow(x, z) == null) return;
+        switchLightingLevel(level);
+        long key = ChunkPos.pack(x, z);
+        ISO_LIGHT.mark(key);
+        SURFACE_LIGHT.mark(key);
+        if (mappingCaves) CAVE_LIGHT.mark(key);
+    }
+
+    /// 重新加载时会有完整光照包，无需在客户端视距外累计光照标记。地形变更仍保留。
+    public static void forgetLighting(ClientLevel level, ChunkPos pos) {
+        if (lightingLevel != level) return;
+        long key = pos.pack();
+        ISO_LIGHT.sampled(key);
+        SURFACE_LIGHT.sampled(key);
+        CAVE_LIGHT.sampled(key);
+    }
+
     /// 当前会话积累的地表/洞穴更新标记数，供周期性能日志诊断。
     public static String dirtyChunkSummary() {
         return "dirty chunks: surface=%d cave=%d".formatted(
@@ -206,6 +257,7 @@ public final class ClientMapManager {
 
     /// 每个客户端 tick 调用：采样玩家周围缺失的区块。
     public void tick(ClientLevel level) {
+        switchLightingLevel(level);
         this.ensureRegistered();
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) {
@@ -254,6 +306,7 @@ public final class ClientMapManager {
         }
         this.displaySlice = nextSlice;
         boolean caveMode = nextSlice.cave();
+        mappingCaves = caveMode;
         if (layerChanged && caveMode) {
             // 重新进入旧层时刷新当前视距内的数据，避免复用在其它层活动期间已改变的地形。
             for (int dx = -VIEW_CHUNK_RADIUS; dx <= VIEW_CHUNK_RADIUS; dx++) {
@@ -273,82 +326,94 @@ public final class ClientMapManager {
         // 方块变更后保留受影响区块的旧图像，直到新的采样成功完成。
         // 主线程直接查询当前范围，避免每 tick 复制全部历史标记。
         DirtyChunks dirtyChunks = caveMode ? DIRTY_CAVE_CHUNKS : DIRTY_SURFACE_CHUNKS;
+        DirtyChunks relight = caveMode ? CAVE_LIGHT : SURFACE_LIGHT;
 
         long sampleDeadline = System.nanoTime() + TICK_SAMPLE_BUDGET_NS;
         int sampled = 0;
         int radius = VIEW_CHUNK_RADIUS;
-        for (int ring = 0; ring <= radius && sampled < SAMPLES_PER_TICK; ring++) {
-            for (int dx = -ring; dx <= ring && sampled < SAMPLES_PER_TICK; dx++) {
-                for (int dz = -ring; dz <= ring && sampled < SAMPLES_PER_TICK; dz++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
-                        continue;
-                    }
-                    int chunkX = center.x() + dx;
-                    int chunkZ = center.z() + dz;
-                    long chunkKey = ChunkPos.pack(chunkX, chunkZ);
-                    Optional<ChunkMapData> existing = activeCache.get(chunkX, chunkZ);
-                    if (existing.isPresent() && existing.get().slice().equals(nextSlice) && !dirtyChunks.contains(chunkKey)) {
-                        dev.dubhe.map.client.structure.ClientStructures.sampled(chunkX, chunkZ);
-                        if (!active25D) {
-                            this.texture.putChunk(existing.get());
-                        }
-                        continue;
-                    }
-                    if (sampled > 0 && System.nanoTime() >= sampleDeadline) {
-                        continue;
-                    }
-                    ChunkMapData sampledData = ChunkMapSampler.sample(level,
-                            new ChunkPos(chunkX, chunkZ), nextSlice);
-                    if (sampledData == null) {
-                        continue;
-                    }
-                    sampledData.setVersion(System.currentTimeMillis());
-                    // 分层数据写入独立缓存，不污染地表地图。
-                    if (caveMode) {
-                        this.caveCache.put(sampledData);
-                    } else {
-                        cache.put(sampledData);
-                    }
-                    dirtyChunks.sampled(chunkKey);
-                    if (!active25D) {
-                        this.texture.putChunk(sampledData);
-                    }
-                    dev.dubhe.map.client.structure.ClientStructures.sampled(chunkX, chunkZ);
-                    sampled++;
+        int radiusSide = radius * 2 + 1;
+        for (int i = 0; i < radiusSide * radiusSide && sampled < SAMPLES_PER_TICK; i++) {
+            int chunkX = center.x() + (RINGS[i] >> 16);
+            int chunkZ = center.z() + (short) RINGS[i];
+            long chunkKey = ChunkPos.pack(chunkX, chunkZ);
+            if (!activeCache.prepare(chunkX, chunkZ)) continue;
+            Optional<ChunkMapData> existing = activeCache.get(chunkX, chunkZ);
+            boolean reuse = existing.isPresent() && existing.get().slice().equals(nextSlice)
+                    && !dirtyChunks.contains(chunkKey);
+            if (reuse && !relight.contains(chunkKey)) {
+                dev.dubhe.map.client.structure.ClientStructures.sampled(chunkX, chunkZ);
+                if (!active25D && System.nanoTime() < sampleDeadline) {
+                    this.texture.putChunk(existing.get());
                 }
+                continue;
             }
+            if (sampled > 0 && System.nanoTime() >= sampleDeadline) {
+                continue;
+            }
+            if (reuse && level.getChunkSource().getChunkNow(chunkX, chunkZ) == null) continue;
+            ChunkMapData sampledData = reuse ? existing.get().refreshLighting(level)
+                    : ChunkMapSampler.sample(level, new ChunkPos(chunkX, chunkZ), nextSlice);
+            if (sampledData == null) {
+                continue;
+            }
+            relight.sampled(chunkKey);
+            if (reuse && sampledData == existing.get()) {
+                if (!active25D) this.texture.putChunk(sampledData);
+                sampled++;
+                continue;
+            }
+            sampledData.setVersion(System.currentTimeMillis());
+            // 分层数据写入独立缓存，不污染地表地图。
+            if (caveMode) {
+                this.caveCache.put(sampledData);
+            } else {
+                cache.put(sampledData);
+            }
+            dirtyChunks.sampled(chunkKey);
+            if (!active25D) {
+                this.texture.putChunk(sampledData);
+            }
+            dev.dubhe.map.client.structure.ClientStructures.sampled(chunkX, chunkZ);
+            sampled++;
         }
 
         // 2.5D 地表壳层捕获：无论本地当前是否开启 2.5D 渲染，地表探索始终采集 3D 壳层，
         // 覆盖客户端当前已加载的视距范围（上限 12 区块），确保远处建筑与树冠也能获得真实 3D 壳层。
         if (!caveMode) {
-            int isoRadius = Math.min(12, Math.max(radius, minecraft.options.getEffectiveRenderDistance()));
+            int isoRadius = Math.min(MAX_ISO_RADIUS, Math.max(radius, minecraft.options.getEffectiveRenderDistance()));
             int isoSampled = 0;
-            outerIso:
-            for (int ring = 0; ring <= isoRadius && isoSampled < ISO_SAMPLES_PER_TICK; ring++) {
-                for (int dx = -ring; dx <= ring && isoSampled < ISO_SAMPLES_PER_TICK; dx++) {
-                    for (int dz = -ring; dz <= ring && isoSampled < ISO_SAMPLES_PER_TICK; dz++) {
-                        if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
-                            continue;
-                        }
-                        int chunkX = center.x() + dx;
-                        int chunkZ = center.z() + dz;
-                        long chunkKey = ChunkPos.pack(chunkX, chunkZ);
-                        if (isoCache.get(chunkX, chunkZ).isPresent() && !DIRTY_ISO_CHUNKS.contains(chunkKey)) {
-                            continue;
-                        }
-                        if (isoSampled > 0 && System.nanoTime() >= sampleDeadline) {
-                            break outerIso;
-                        }
-                        IsoChunkShell shell = IsoChunkShell.capture(level, new ChunkPos(chunkX, chunkZ));
-                        if (shell == null) {
-                            continue;
-                        }
-                        isoCache.put(shell);
-                        DIRTY_ISO_CHUNKS.sampled(chunkKey);
-                        this.isoTiles.invalidateChunk(chunkX, chunkZ, level.getMinY(), level.getMaxY());
-                        isoSampled++;
-                    }
+            int isoRadiusSide = isoRadius * 2 + 1;
+            for (int i = 0; i < isoRadiusSide * isoRadiusSide && isoSampled < ISO_SAMPLES_PER_TICK; i++) {
+                int chunkX = center.x() + (RINGS[i] >> 16);
+                int chunkZ = center.z() + (short) RINGS[i];
+                long chunkKey = ChunkPos.pack(chunkX, chunkZ);
+                if (!isoCache.prepare(chunkX, chunkZ)) continue;
+                IsoChunkShell old = isoCache.get(chunkX, chunkZ).orElse(null);
+                boolean reuse = old != null && !DIRTY_ISO_CHUNKS.contains(chunkKey);
+                if (reuse && !ISO_LIGHT.contains(chunkKey)) {
+                    continue;
+                }
+                if (isoSampled > 0 && System.nanoTime() >= sampleDeadline) {
+                    break;
+                }
+                var chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
+                if (chunk == null) continue;
+                IsoChunkShell shell = reuse ? old.refreshLighting(level, chunk)
+                        : IsoChunkShell.capture(level, new ChunkPos(chunkX, chunkZ));
+                if (shell == null) {
+                    continue;
+                }
+                ISO_LIGHT.sampled(chunkKey);
+                isoSampled++;
+                if (shell == old) continue;
+                isoCache.put(shell);
+                DIRTY_ISO_CHUNKS.sampled(chunkKey);
+                if (old != null && !reuse && shell.sameContents(old)) continue;
+                if (reuse) {
+                    this.isoTiles.invalidateLight(chunkX, chunkZ, shell.floorY(), shell.maxY());
+                } else {
+                    this.isoTiles.invalidateChunk(chunkX, chunkZ, level.getMinY(), level.getMaxY(),
+                            shell.floorY() & ~15, shell.maxY());
                 }
             }
             if (active25D) {
@@ -437,8 +502,8 @@ public final class ClientMapManager {
         Minecraft minecraft = Minecraft.getInstance();
         boolean sameWorld = minecraft.level != null && minecraft.level.dimension().equals(this.currentDimension)
                 && serverKey(minecraft).equals(this.currentServerKey);
-        return (surface != null && surface.get(chunkX, chunkZ).isPresent())
-                || (sameWorld && this.caveCache != null && this.caveCache.get(chunkX, chunkZ).isPresent());
+        return (surface != null && surface.peek(chunkX, chunkZ).isPresent())
+                || (sameWorld && this.caveCache != null && this.caveCache.peek(chunkX, chunkZ).isPresent());
     }
 
     /// 异步写入脏区域文件；若已有后台写盘在进行中则跳过本次调度，避免任务堆积。
@@ -503,6 +568,7 @@ public final class ClientMapManager {
         this.displaySlice = MapSlice.SURFACE;
         this.currentServerKey = null;
         this.currentDimension = null;
+        switchLightingLevel(null);
         // 脏标记属会话级状态：切换服务器后旧坐标不应触发新会话的缓存失效。
         DIRTY_SURFACE_CHUNKS.clear();
         DIRTY_CAVE_CHUNKS.clear();

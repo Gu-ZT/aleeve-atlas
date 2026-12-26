@@ -2,29 +2,37 @@ package dev.dubhe.map.client.iso;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import dev.dubhe.map.AleeveAtlas;
+import dev.dubhe.map.config.AtlasClientConfigs;
+import dev.dubhe.map.config.IsoMapStyle;
 import dev.dubhe.map.iso.IsoBlockLooks;
 import dev.dubhe.map.iso.IsoDimensionCache;
+import dev.dubhe.map.iso.IsoLightScene;
 import dev.dubhe.map.iso.IsoProjection;
 import dev.dubhe.map.iso.IsoTileBaker;
 import dev.dubhe.map.iso.IsoTileImage;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.Level;
 import org.jspecify.annotations.Nullable;
+import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.Set;
+import java.nio.ByteOrder;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,9 +41,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 /// 客户端 2.5D 瓦片管理器：负责后台异步烘焙、LRU 瓦片缓存、GPU 纹理上传与表面高度拾取。
 public final class IsoTileManager {
     private static final Logger LOGGER = LoggerFactory.getLogger("aleeve_atlas/isotiles");
-    private static final int MAX_CPU_TILES = 256;
-    private static final int MAX_GPU_TILES = 96;
+    // 4K 下每格约 2 个物理像素时，整屏会占用约 500 块精细瓦片。容量按纹理字节数计算。
+    private static final int DETAIL_BUDGET = 192 * 1024 * 1024;
+    private static final int MINIMAP_RESERVE = 32;
+    private static final int BASE_CAPACITY = 256;
     private static final int MAX_IN_FLIGHT = 8;
+    private static final long MERGE_NANOS = 100_000_000L;
+    private static final long SUBMIT_BUDGET_NANOS = 850_000L;
     private static final AtomicInteger THREAD_ID = new AtomicInteger();
 
     private static final ExecutorService BAKER_POOL = Executors.newFixedThreadPool(2, task -> {
@@ -48,42 +60,33 @@ public final class IsoTileManager {
     public record SurfaceHit(int blockX, int blockY, int blockZ) {
     }
 
-    private record CompletedBake(String dimKey, long tileKey, long generation, IsoTileImage image) {
+    private record CompletedBake(String dimKey, long tileKey, long generation, @Nullable IsoTileImage image,
+            @Nullable IsoLightScene scene) {
     }
 
     private static final class GpuTile {
         final Identifier textureId;
-        final NativeImage image;
         @Nullable TextureResources resources;
         boolean registered;
 
         GpuTile(Identifier textureId) {
             this.textureId = textureId;
-            this.image = new NativeImage(IsoProjection.TILE_PIXELS, IsoProjection.TILE_PIXELS, false);
         }
 
-        void upload(IsoTileImage tile) {
-            int size = IsoProjection.TILE_PIXELS;
-            int[] pixels = tile.pixels();
-            for (int y = 0; y < size; y++) {
-                int row = y * size;
-                for (int x = 0; x < size; x++) {
-                    this.image.setPixelABGR(x, y, pixels[row + x]);
-                }
-            }
+        void upload(IsoTileImage tile, NativeImage staging) {
+            var buffer = staging.getPixelBytes().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+            buffer.put(tile.pixels());
+            // 电影级预览只含两层，不能把上一块瓦片的间接光当作本块的材质标记。
+            if (buffer.hasRemaining()) MemoryUtil.memSet(buffer, 0);
             if (this.resources == null) {
-                this.resources = TextureResources.from2dImage(
-                        () -> "aleeve_atlas iso tile",
-                        this.image,
-                        RenderSystem.getSamplerCache().getSampler(
-                                com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
-                                com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
-                                FilterMode.LINEAR, FilterMode.NEAREST, false));
-            } else {
-                this.image.writeToGpuTexture(
-                        RenderSystem.getDevice().createCommandEncoder(),
-                        this.resources.texture());
+                var device = RenderSystem.getDevice();
+                var texture = device.createTexture("aleeve_atlas iso tile",
+                        GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST,
+                        GpuFormat.RGBA8_UNORM, staging.getWidth(), staging.getHeight(), 1, 1);
+                this.resources = new TextureResources(texture, device.createTextureView(texture),
+                        RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             }
+            staging.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), this.resources.texture());
             if (!this.registered) {
                 Minecraft.getInstance().getTextureManager()
                         .registerProvider(this.textureId, new ExternalTextureProvider(this.resources));
@@ -100,24 +103,62 @@ public final class IsoTileManager {
         }
 
         void close() {
-            this.registered = false;
+            if (this.registered) {
+                Minecraft.getInstance().getTextureManager().release(this.textureId);
+                this.registered = false;
+            }
             if (this.resources != null) {
                 this.resources.close();
                 this.resources = null;
             }
-            this.image.close();
         }
     }
 
+    private int capacity = BASE_CAPACITY;
     private String activeDimensionKey = "";
-    private long generation;
-    private final Map<Long, IsoTileImage> tiles = new LinkedHashMap<>(64, 0.75F, true);
-    private final Map<Long, GpuTile> gpuTiles = new LinkedHashMap<>(32, 0.75F, true);
-    private final Set<Long> inFlight = new HashSet<>();
-    private final Set<Long> stale = new HashSet<>();
+    private IsoMapStyle activeStyle = IsoMapStyle.SMOOTH;
+    private volatile long generation;
+    private final Long2ObjectLinkedOpenHashMap<IsoTileImage> tiles = new Long2ObjectLinkedOpenHashMap<>();
+    private final IsoOverview overview = new IsoOverview(this);
+    private final IsoCompute compute = new IsoCompute();
+    private final ArrayBlockingQueue<IsoLightScene> scenes = new ArrayBlockingQueue<>(MAX_IN_FLIGHT);
+    private final Long2LongOpenHashMap dirtySince = new Long2LongOpenHashMap();
+    // GPU 纹理随瓦片淘汰。计算路径只保留 CPU 底色和拾取表，额外的光照层留在 GPU。
+    private final Long2ObjectOpenHashMap<GpuTile> gpuTiles = new Long2ObjectOpenHashMap<>();
+    private NativeImage staging = new NativeImage(IsoTileImage.WIDTH, IsoTileImage.HEIGHT * IsoTileImage.BASE_PLANES, false);
+    // 空瓦片使用独立的有界负缓存，不驱逐已有纹理。对应区域发生变化时移除。
+    private final LongLinkedOpenHashSet empty = new LongLinkedOpenHashSet();
+    private final LongOpenHashSet inFlight = new LongOpenHashSet();
+    private final LongOpenHashSet previews = new LongOpenHashSet();
+    private final LongOpenHashSet refining = new LongOpenHashSet();
+    private final LongOpenHashSet stale = new LongOpenHashSet();
     private final ConcurrentLinkedQueue<CompletedBake> completed = new ConcurrentLinkedQueue<>();
     private static final AtomicInteger TEXTURE_SEQ = new AtomicInteger();
-    private final IsoMinimapTexture minimapTexture = new IsoMinimapTexture(IsoMinimapTexture.defaultId());
+    private IsoMinimapTexture minimapTexture = new IsoMinimapTexture(IsoMinimapTexture.defaultId());
+
+    public int detailLimit() {
+        return Math.min(1024, DETAIL_BUDGET / (this.staging.getWidth() * this.staging.getHeight() * 4));
+    }
+
+    public void reserveDetail(int count) {
+        this.capacity = Math.clamp(count + MINIMAP_RESERVE, BASE_CAPACITY, this.detailLimit());
+        this.evictCpuTiles();
+    }
+
+    public IsoOverview overview() {
+        return this.overview;
+    }
+
+    boolean ready(int minU, int minV, int maxU, int maxV) {
+        for (int v = minV; v <= maxV; v++) {
+            for (int u = minU; u <= maxU; u++) {
+                long key = IsoProjection.packTile(u, v);
+                if (this.empty.contains(key)) continue;
+                if (!this.tiles.containsKey(key) || this.previews.contains(key) || this.refining.contains(key)) return false;
+            }
+        }
+        return true;
+    }
 
     public String activeDimensionKey() {
         return this.activeDimensionKey;
@@ -128,47 +169,75 @@ public final class IsoTileManager {
     }
 
     public void ensureMinimapRegistered() {
+        // 世界地图在 HUD 提取完纹理视图后也会调用 switchDimension。只能在下一次客户端 tick 更换小地图。
+        int planes = this.staging.getHeight() / IsoTileImage.HEIGHT;
+        if (this.minimapTexture.planes() != planes) {
+            this.minimapTexture.close();
+            this.minimapTexture = new IsoMinimapTexture(IsoMinimapTexture.defaultId(), planes);
+        }
         if (!this.minimapTexture.ready()) {
             this.minimapTexture.register();
         }
     }
 
     public void onResourceReload() {
-        this.minimapTexture.register();
+        this.overview.register();
+        if (this.minimapTexture.ready()) {
+            this.minimapTexture.register();
+        }
         for (GpuTile gpu : this.gpuTiles.values()) {
             gpu.reregister();
         }
     }
 
     public void switchDimension(String dimensionKey) {
-        if (this.activeDimensionKey.equals(dimensionKey)) {
+        IsoMapStyle style = AtlasClientConfigs.CONFIG.map.isoMapStyle;
+        if (this.activeDimensionKey.equals(dimensionKey) && this.activeStyle == style) {
             return;
         }
+        // 样式只影响派生瓦片。换代后丢弃仍在后台计算的旧结果，保留区块壳层。
+        this.clearAll();
+        if ((style == IsoMapStyle.CINEMATIC) != (this.activeStyle == IsoMapStyle.CINEMATIC)) {
+            int planes = style == IsoMapStyle.CINEMATIC ? IsoTileImage.CINEMATIC_PLANES : IsoTileImage.BASE_PLANES;
+            this.staging.close();
+            this.staging = new NativeImage(IsoTileImage.WIDTH, IsoTileImage.HEIGHT * planes, false);
+        }
         this.activeDimensionKey = dimensionKey;
-        this.generation++;
-        this.tiles.clear();
-        this.closeGpuTiles();
-        this.inFlight.clear();
-        this.stale.clear();
-        this.completed.clear();
-        this.minimapTexture.clear();
+        this.activeStyle = style;
     }
 
     /// 将区块 `(chunkX, chunkZ)` 对应的所有 2.5D 瓦片（含阴影影响邻域）标脏以重新烘焙。
     public void invalidateChunk(int chunkX, int chunkZ, int minY, int maxY) {
-        int minX = chunkX * 16;
-        int maxX = minX + 15 + 40; // 阴影向东投射余量
-        int minZ = chunkZ * 16 - 24; // 阴影向北投射余量
-        int maxZ = chunkZ * 16 + 15;
+        this.invalidateChunk(chunkX, chunkZ, minY, maxY, minY, maxY);
+    }
+
+    public void invalidateChunk(int chunkX, int chunkZ, int minY, int maxY, int floor, int top) {
+        this.overview.explore(chunkX, chunkZ, floor, top);
+        int minX = chunkX * 16 - IsoTileBaker.SHADOW_REACH;
+        int maxX = chunkX * 16 + 15 + IsoTileBaker.SHADOW_REACH;
+        int minZ = chunkZ * 16 - IsoTileBaker.SKY_REACH - 1;
+        int maxZ = chunkZ * 16 + 16 + IsoTileBaker.SKY_REACH;
+        this.invalidateArea(minX, maxX, IsoProjection.v(maxY, minZ), IsoProjection.v(minY, maxZ));
+    }
+
+    public void invalidateLight(int x, int z, int minY, int maxY) {
+        // 跨区块颜色追踪最多 8 格；传播范围由世界按实际变化的区块通知。
+        this.invalidateArea(x * 16 - 8, x * 16 + 23,
+                IsoProjection.v((maxY | 15) + 25, z * 16 - 9), IsoProjection.v((minY & ~15) - 8, z * 16 + 24));
+    }
+
+    private void invalidateArea(double minX, double maxX, double minV, double maxV) {
+        this.overview.invalidate(minX, maxX, minV, maxV);
         int minTU = IsoProjection.tileU(minX);
         int maxTU = IsoProjection.tileU(maxX);
-        int minTV = IsoProjection.tileV(IsoProjection.v(maxY, minZ));
-        int maxTV = IsoProjection.tileV(IsoProjection.v(minY, maxZ));
+        int minTV = IsoProjection.tileV(minV);
+        int maxTV = IsoProjection.tileV(maxV);
         for (int tv = minTV; tv <= maxTV; tv++) {
             for (int tu = minTU; tu <= maxTU; tu++) {
                 long key = IsoProjection.packTile(tu, tv);
+                this.empty.remove(key);
                 if (this.tiles.containsKey(key) || this.inFlight.contains(key)) {
-                    this.stale.add(key);
+                    if (this.stale.add(key)) this.dirtySince.put(key, System.nanoTime());
                 }
             }
         }
@@ -178,26 +247,47 @@ public final class IsoTileManager {
     public boolean drainCompleted() {
         boolean any = false;
         CompletedBake done;
-        while ((done = this.completed.poll()) != null) {
+        long deadline = System.nanoTime() + SUBMIT_BUDGET_NANOS;
+        while ((!any || System.nanoTime() < deadline) && (done = this.completed.poll()) != null) {
             if (done.generation != this.generation || !done.dimKey.equals(this.activeDimensionKey)) {
                 continue;
             }
             this.inFlight.remove(done.tileKey);
-            this.tiles.put(done.tileKey, done.image);
-            this.evictCpuTiles();
-            GpuTile gpu = this.gpuTiles.get(done.tileKey);
-            if (gpu != null) {
-                if (done.image.isEmpty()) {
-                    gpu.close();
-                    this.gpuTiles.remove(done.tileKey);
-                } else {
-                    gpu.upload(done.image);
-                }
+            this.refining.remove(done.tileKey);
+            IsoTileImage image = done.image;
+            if (image == null) {
+                // 高画质失败时保留已显示的预览或上一块瓦片。下次数据变更可重试。
+                if (this.tiles.containsKey(done.tileKey)) continue;
+                image = IsoTileImage.empty(IsoProjection.unpackTileU(done.tileKey), IsoProjection.unpackTileV(done.tileKey));
             }
+            boolean compute = done.scene != null && !image.isEmpty();
+            boolean preview = this.activeStyle == IsoMapStyle.CINEMATIC
+                    && image.planes() == IsoTileImage.BASE_PLANES && !compute;
+            if (preview) this.previews.add(done.tileKey);
+            IsoTileImage previous = image.isEmpty() ? this.tiles.remove(done.tileKey)
+                    : this.tiles.putAndMoveToLast(done.tileKey, image);
+            this.evictCpuTiles();
+            if (image.isEmpty()) {
+                this.overview.remove(done.tileKey);
+                if (!this.stale.remove(done.tileKey)) {
+                    this.empty.addAndMoveToLast(done.tileKey);
+                    if (this.empty.size() > 2048) this.empty.removeFirstLong();
+                }
+                this.dirtySince.remove(done.tileKey);
+                if (previous != null) this.minimapTexture.markDirty(image);
+                GpuTile gpu = this.gpuTiles.remove(done.tileKey);
+                if (gpu != null) gpu.close();
+            } else if (compute || previous == null || !image.samePixels(previous)) {
+                // GPU 路径即使底色相同，邻区的次级射线输入也可能变化。
+                GpuTile gpu = this.gpuTiles.computeIfAbsent(done.tileKey, key -> new GpuTile(
+                        AleeveAtlas.id("iso_tile_" + TEXTURE_SEQ.incrementAndGet())));
+                gpu.upload(image, this.staging);
+                if (compute && !this.compute.dispatch(done.scene, gpu.resources.texture())) this.previews.add(done.tileKey);
+                this.minimapTexture.markDirty(image);
+                this.overview.changed(done.tileKey);
+            }
+            if (done.scene != null) this.scenes.offer(done.scene);
             any = true;
-        }
-        if (any) {
-            this.minimapTexture.markDirty();
         }
         return any;
     }
@@ -212,62 +302,120 @@ public final class IsoTileManager {
         int maxTU = IsoProjection.tileU(maxU);
         int minTV = IsoProjection.tileV(minV);
         int maxTV = IsoProjection.tileV(maxV);
-        IsoTileBaker.ChunkLookup lookup = IsoTileBaker.lookup(isoCache, flatCache, level);
-        IsoBlockLooks looks = IsoBlockLooks.get();
-
-        for (int tv = minTV; tv <= maxTV; tv++) {
-            for (int tu = minTU; tu <= maxTU; tu++) {
-                if (this.inFlight.size() >= MAX_IN_FLIGHT) {
-                    return;
-                }
-                long key = IsoProjection.packTile(tu, tv);
-                boolean needsBake = !this.tiles.containsKey(key) || this.stale.contains(key);
-                if (!needsBake || this.inFlight.contains(key)) {
-                    continue;
-                }
-                this.stale.remove(key);
-                this.inFlight.add(key);
-                final int ftu = tu;
-                final int ftv = tv;
-                final long gen = this.generation;
-                final String dimKey = this.activeDimensionKey;
-                BAKER_POOL.execute(() -> {
-                    try {
-                        IsoTileImage image = IsoTileBaker.bake(ftu, ftv, lookup, looks);
-                        this.completed.add(new CompletedBake(dimKey, key, gen, image));
-                    } catch (Exception e) {
-                        LOGGER.warn("Failed to bake 2.5D tile {},{}", ftu, ftv, e);
-                        this.completed.add(new CompletedBake(dimKey, key, gen,
-                                new IsoTileImage(ftu, ftv, new int[0], new short[0], new int[0], true)));
+        boolean film = this.activeStyle == IsoMapStyle.CINEMATIC;
+        int centerU = IsoProjection.tileU((minU + maxU) * 0.5);
+        int centerV = IsoProjection.tileV((minV + maxV) * 0.5);
+        int radius = Math.max(Math.max(centerU - minTU, maxTU - centerU), Math.max(centerV - minTV, maxTV - centerV));
+        IsoTileBaker.ChunkLookup lookup = null;
+        // 按距视口中心的方环遍历。先补齐预览，再细化；大视口按距离混排，避免预览挤掉待细化的瓦片。
+        boolean large = (long) (maxTU - minTU + 1) * (maxTV - minTV + 1) > this.capacity;
+        int passes = film && !large ? 2 : 1;
+        for (int pass = 0; pass < passes; pass++) {
+            if (pass == 1 && this.previews.isEmpty() && this.stale.isEmpty()) break;
+            for (int r = 0; r <= radius; r++) {
+                for (int v = Math.max(minTV, centerV - r); v <= Math.min(maxTV, centerV + r); v++) {
+                    int stride = Math.abs(v - centerV) == r ? 1 : 2 * r;
+                    for (int u = centerU - r; u <= centerU + r; u += stride) {
+                        if (this.inFlight.size() >= MAX_IN_FLIGHT) return;
+                        if (u < minTU || u > maxTU) continue;
+                        long key = IsoProjection.packTile(u, v);
+                        if (this.inFlight.contains(key) || this.empty.contains(key)) continue;
+                        boolean missing = !this.tiles.containsKey(key);
+                        boolean refine = this.previews.contains(key);
+                        if (!missing && !this.stale.contains(key) && !refine) continue;
+                        if (passes == 2 && (pass == 0) != missing) continue;
+                        // 已显示的电影级瓦片合并相邻更新。首张预览及切换画质不等待。
+                        if (film && !missing && !refine
+                                && System.nanoTime() - this.dirtySince.get(key) < MERGE_NANOS) continue;
+                        if (lookup == null) lookup = IsoTileBaker.lookup(isoCache, flatCache, level);
+                        boolean preview = film && missing && !this.compute.available();
+                        this.schedule(u, v, key, lookup, preview ? IsoMapStyle.SMOOTH : this.activeStyle);
                     }
-                });
+                }
             }
         }
     }
 
+    /// 概览只请求索引中存在、并且该级缓存确实缺失的瓦片。沿用小地图的捕获与调度。
+    void requestOverview(long key, IsoTileBaker.ChunkLookup lookup) {
+        if (this.inFlight.contains(key) || this.empty.contains(key)) return;
+        boolean missing = !this.tiles.containsKey(key);
+        if (!missing && !this.stale.contains(key) && !this.previews.contains(key)) return;
+        if (this.inFlight.size() >= MAX_IN_FLIGHT - 1) return;
+        if (!missing && this.stale.contains(key)
+                && System.nanoTime() - this.dirtySince.get(key) < MERGE_NANOS) return;
+        this.schedule(IsoProjection.unpackTileU(key), IsoProjection.unpackTileV(key), key, lookup, this.activeStyle);
+    }
+
+    boolean hasTexture(long key) {
+        return this.gpuTiles.containsKey(key);
+    }
+
+    boolean empty(long key) {
+        return this.empty.contains(key);
+    }
+
+    boolean settled(long key) {
+        return !this.inFlight.contains(key) && !this.previews.contains(key) && !this.stale.contains(key);
+    }
+
+    boolean reduce(long key, GpuTexture target) {
+        GpuTile gpu = this.gpuTiles.get(key);
+        return gpu != null && this.compute.reduce(gpu.resources.texture(), target);
+    }
+
+    private void schedule(int u, int v, long key, IsoTileBaker.ChunkLookup lookup, IsoMapStyle style) {
+        this.dirtySince.remove(key);
+        this.stale.remove(key);
+        if (this.previews.remove(key)) this.refining.add(key);
+        this.inFlight.add(key);
+        long gen = this.generation;
+        String dimKey = this.activeDimensionKey;
+        boolean useCompute = style == IsoMapStyle.CINEMATIC && this.compute.available();
+        BAKER_POOL.execute(() -> {
+            if (gen != this.generation) return;
+            try {
+                IsoLightScene scene = null;
+                if (useCompute) {
+                    scene = this.scenes.poll();
+                    if (scene == null) scene = new IsoLightScene();
+                }
+                IsoTileImage image = scene == null ? IsoTileBaker.bake(u, v, lookup, IsoBlockLooks.get(), style)
+                        : IsoTileBaker.prepareLighting(u, v, lookup, IsoBlockLooks.get(), scene);
+                if (gen == this.generation) this.completed.add(new CompletedBake(dimKey, key, gen, image, scene));
+            } catch (Exception e) {
+                LOGGER.warn("Failed to bake 2.5D tile {},{}", u, v, e);
+                this.completed.add(new CompletedBake(dimKey, key, gen, null, null));
+            }
+        });
+    }
+
     public @Nullable IsoTileImage tile(long key) {
-        return this.tiles.get(key);
+        if (this.empty.contains(key)) {
+            return IsoTileImage.empty(IsoProjection.unpackTileU(key), IsoProjection.unpackTileV(key));
+        }
+        return this.tiles.getAndMoveToLast(key);
     }
 
     /// 获取已上传到 GPU 的瓦片纹理 ID（用于世界地图直接绘制）；若瓦片未就绪或为空则返回 `null`。
     public @Nullable Identifier gpuTexture(int tileU, int tileV) {
         long key = IsoProjection.packTile(tileU, tileV);
-        IsoTileImage cpu = this.tiles.get(key);
-        if (cpu == null || cpu.isEmpty()) {
-            return null;
-        }
-        GpuTile gpu = this.gpuTiles.get(key);
-        if (gpu == null) {
-            gpu = new GpuTile(AleeveAtlas.id("iso_tile_" + TEXTURE_SEQ.incrementAndGet()));
-            gpu.upload(cpu);
-            this.gpuTiles.put(key, gpu);
-            this.evictGpuTiles();
-        }
+        var gpu = this.gpuTiles.get(key);
+        if (gpu == null) return null;
+        this.tiles.getAndMoveToLast(key);
         return gpu.textureId;
+    }
+
+    private @Nullable GpuTexture minimapPage(long key) {
+        this.tiles.getAndMoveToLast(key);
+        var gpu = this.gpuTiles.get(key);
+        return gpu == null ? null : gpu.resources.texture();
     }
 
     /// 根据 2.5D 地图坐标 `(u, v)` 反查命中表面的真实世界方块坐标 `(x, y, z)`。
     public @Nullable SurfaceHit pickSurface(double u, double v) {
+        var overviewHit = this.overview.pick(u, v);
+        if (overviewHit != null) return overviewHit;
         int tu = IsoProjection.tileU(u);
         int tv = IsoProjection.tileV(v);
         IsoTileImage tile = this.tiles.get(IsoProjection.packTile(tu, tv));
@@ -288,7 +436,7 @@ public final class IsoTileManager {
         if (flatCache == null) {
             return fallbackY;
         }
-        var opt = flatCache.get(worldX >> 4, worldZ >> 4);
+        var opt = flatCache.peek(worldX >> 4, worldZ >> 4);
         if (opt.isEmpty()) {
             return fallbackY;
         }
@@ -302,52 +450,57 @@ public final class IsoTileManager {
     public void updateMinimap(double centerU, double centerV,
             @Nullable IsoDimensionCache isoCache, @Nullable MapDimensionCache flatCache, @Nullable Level level) {
         this.ensureMinimapRegistered();
+        this.evictCpuTiles();
         this.drainCompleted();
-        double half = IsoMinimapTexture.UNITS / 2.0 + 16.0;
+        double half = IsoMinimapTexture.UNITS / 2.0;
         this.requestArea(centerU - half, centerV - half, centerU + half, centerV + half,
                 isoCache, flatCache, level);
-        this.minimapTexture.update(centerU, centerV, this::tile);
+        this.minimapTexture.update(centerU, centerV, this::minimapPage);
     }
 
     public void clearAll() {
         this.generation++;
+        this.capacity = BASE_CAPACITY;
+        this.overview.close();
         this.activeDimensionKey = "";
         this.tiles.clear();
+        this.empty.clear();
         this.closeGpuTiles();
         this.inFlight.clear();
+        this.previews.clear();
+        this.refining.clear();
         this.stale.clear();
+        this.dirtySince.clear();
         this.completed.clear();
         this.minimapTexture.clear();
     }
 
     public void close() {
         this.clearAll();
+        this.compute.close();
+        this.scenes.clear();
         this.minimapTexture.close();
+        this.staging.close();
     }
 
     private void evictCpuTiles() {
-        if (this.tiles.size() <= MAX_CPU_TILES) {
+        if (this.tiles.size() <= this.capacity) {
             return;
         }
-        Iterator<Map.Entry<Long, IsoTileImage>> it = this.tiles.entrySet().iterator();
-        while (this.tiles.size() > MAX_CPU_TILES && it.hasNext()) {
-            long key = it.next().getKey();
-            it.remove();
+        // 缩远时逐帧回收，不在一次更新内销毁数百个纹理。
+        int remaining = 8;
+        while (this.tiles.size() > this.capacity && remaining-- > 0) {
+            long key = this.tiles.firstLongKey();
+            IsoTileImage evicted = this.tiles.removeFirst();
+            if (!evicted.isEmpty()) this.minimapTexture.markDirty(evicted);
+            this.dirtySince.remove(key);
+            this.stale.remove(key);
+            this.previews.remove(key);
+            this.refining.remove(key);
             GpuTile gpu = this.gpuTiles.remove(key);
             if (gpu != null) {
                 gpu.close();
             }
-        }
-    }
-
-    private void evictGpuTiles() {
-        if (this.gpuTiles.size() <= MAX_GPU_TILES) {
-            return;
-        }
-        Iterator<Map.Entry<Long, GpuTile>> it = this.gpuTiles.entrySet().iterator();
-        while (this.gpuTiles.size() > MAX_GPU_TILES && it.hasNext()) {
-            it.next().getValue().close();
-            it.remove();
         }
     }
 

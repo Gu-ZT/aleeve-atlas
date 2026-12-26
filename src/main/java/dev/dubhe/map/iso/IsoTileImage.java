@@ -1,7 +1,13 @@
 package dev.dubhe.map.iso;
 
-/// 单块 2.5D 瓦片的烘焙结果：像素缓冲（ABGR，供 NativeImage 上传）与 1× 表面高度/Z 查表。
+/// 2.5D 瓦片。正交视角下同一格内的横向光线完全相同，纵向仍保留 4 倍采样。
+/// 前两层存放静态颜色和光照参数，电影级再附加日照与环境光两层。拾取表保持每格一个采样点。
 public final class IsoTileImage {
+    public static final int WIDTH = IsoProjection.TILE_UNITS;
+    public static final int HEIGHT = IsoProjection.TILE_PIXELS;
+    public static final int PLANE_SIZE = WIDTH * HEIGHT;
+    public static final int BASE_PLANES = 2;
+    public static final int CINEMATIC_PLANES = 4;
     public static final short NO_SURFACE = Short.MIN_VALUE;
 
     private final int tileU;
@@ -20,6 +26,10 @@ public final class IsoTileImage {
         this.empty = empty;
     }
 
+    public static IsoTileImage empty(int tileU, int tileV) {
+        return new IsoTileImage(tileU, tileV, new int[0], new short[0], new int[0], true);
+    }
+
     public int tileU() {
         return this.tileU;
     }
@@ -32,13 +42,21 @@ public final class IsoTileImage {
         return this.pixels;
     }
 
+    public boolean samePixels(IsoTileImage other) {
+        return java.util.Arrays.equals(this.pixels, other.pixels);
+    }
+
+    public int planes() {
+        return this.pixels.length / PLANE_SIZE;
+    }
+
     public boolean isEmpty() {
         return this.empty;
     }
 
     /// 给定瓦片内地图单位偏移 `(localU, localV)`（0..63），返回命中表面的世界高度；无表面返回 {@link #NO_SURFACE}。
     public short surfaceYAt(int localU, int localV) {
-        if (localU < 0 || localU >= IsoProjection.SURFACE_SIZE
+        if (this.empty || localU < 0 || localU >= IsoProjection.SURFACE_SIZE
                 || localV < 0 || localV >= IsoProjection.SURFACE_SIZE) {
             return NO_SURFACE;
         }
@@ -47,7 +65,7 @@ public final class IsoTileImage {
 
     /// 给定瓦片内地图单位偏移 `(localU, localV)`（0..63），返回命中表面的世界 Z 坐标。
     public int surfaceZAt(int localU, int localV) {
-        if (localU < 0 || localU >= IsoProjection.SURFACE_SIZE
+        if (this.empty || localU < 0 || localU >= IsoProjection.SURFACE_SIZE
                 || localV < 0 || localV >= IsoProjection.SURFACE_SIZE) {
             return 0;
         }

@@ -6,6 +6,8 @@
   "mixins": [],
   "client": [
     "ClientLevelMixin",
+    "ClientChunkCacheMixin",
+    "ClientPacketListenerMixin",
     "GuiGraphicsExtractorAccessor"
   ],
   "injectors": {

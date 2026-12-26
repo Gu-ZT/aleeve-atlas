@@ -1,16 +1,20 @@
 package dev.dubhe.map.iso;
 
+import dev.dubhe.map.map.MapTranslucency;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -32,6 +36,9 @@ public final class IsoBlockLooks {
     public static final byte LAVA = 3;
     public static final byte GLASS = 4;
     public static final byte PLANT = 5;
+    public static final byte TRANSLUCENT = 6;
+    public static final byte CROP = 7;
+    public static final byte FLUID = 8;
 
     public static final byte TINT_NONE = 0;
     public static final byte TINT_GRASS = 1;
@@ -47,8 +54,10 @@ public final class IsoBlockLooks {
     private final @Nullable IsoVanillaTable table;
     private final int[] lookOf;
     private final byte[] kind;
+    private final MapTranslucency[] materials;
     private final byte[] tint;
     private final byte[] emission;
+    private final byte[] lightTint;
     private final int[] top;
     private final int[] topTinted;
     private final float[] topTintWeight;
@@ -58,6 +67,7 @@ public final class IsoBlockLooks {
     private final int[] constantTint;
     private final float[] topHeight;
     private final boolean[] fullCube;
+    private final boolean[] foliage;
     public final int airId;
 
     private IsoBlockLooks(@Nullable IsoVanillaTable table) {
@@ -65,9 +75,11 @@ public final class IsoBlockLooks {
         int size = Math.max(1, Block.BLOCK_STATE_REGISTRY.size());
         this.lookOf = table != null ? table.lookByStateId() : emptyLookMap(size);
         this.kind = new byte[size];
+        this.materials = new MapTranslucency[size];
         Arrays.fill(this.kind, NOT_YET);
         this.tint = new byte[size];
         this.emission = new byte[size];
+        this.lightTint = new byte[size];
         this.top = new int[size];
         this.topTinted = new int[size];
         this.topTintWeight = new float[size];
@@ -78,6 +90,7 @@ public final class IsoBlockLooks {
         Arrays.fill(this.constantTint, -1);
         this.topHeight = new float[size];
         this.fullCube = new boolean[size];
+        this.foliage = new boolean[size];
         this.airId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.AIR.defaultBlockState());
         this.ensure(this.airId);
     }
@@ -122,8 +135,28 @@ public final class IsoBlockLooks {
         return this.tint[id];
     }
 
+    public float opacity(int id, double distance) {
+        return this.materials[id].opacity(distance);
+    }
+
     public byte emission(int id) {
         return this.emission[id];
+    }
+
+    public int lightTint(int id) {
+        return this.lightTint[id];
+    }
+
+    // 与 iso_light.glsl 共用 3 位色相。普通暖色光、近白光不偏色。
+    static int tintOf(int rgb) {
+        int r = (rgb >> 16) & 255;
+        int g = (rgb >> 8) & 255;
+        int b = rgb & 255;
+        int max = Math.max(r, Math.max(g, b));
+        if (max - Math.min(r, Math.min(g, b)) < 34) return 0;
+        if (r == max) return b > g + 20 ? 6 : g * 2 < r ? 1 : g * 4 > r * 3 && b * 2 < g ? 2 : 0;
+        if (g == max) return b > r && b * 4 > g * 3 ? 4 : r * 4 > g * 3 ? 2 : 3;
+        return r > g && r * 2 > b ? 6 : g * 4 > b * 3 ? 4 : 5;
     }
 
     public int top(int id) {
@@ -158,8 +191,17 @@ public final class IsoBlockLooks {
         return this.topHeight[id];
     }
 
+    static boolean isFluid(byte kind) {
+        return kind == WATER || kind == LAVA || kind == FLUID;
+    }
+
     public boolean fullCube(int id) {
         return this.fullCube[id];
+    }
+
+    /// 仅影响电影级的光线透射。白桦等固定色树叶也适用，主视线和拾取仍命中树冠。
+    public boolean foliage(int id) {
+        return this.foliage[id];
     }
 
     public void ensure(int id) {
@@ -184,22 +226,51 @@ public final class IsoBlockLooks {
             return AIR;
         }
         this.emission[id] = (byte) Math.clamp(state.getLightEmission(), 0, 15);
+        // 相邻农作物组成低矮的连续冠层，沿用地形的顶面、侧面和投影，不按生长阶段拆色。
+        if (state.getBlock() instanceof CropBlock && state.getFluidState().isEmpty()) {
+            boolean wheat = state.is(Blocks.WHEAT);
+            this.topHeight[id] = 0.375F;
+            this.top[id] = wheat ? 0x96964B : 0x659039;
+            this.side[id] = wheat ? 0x797338 : 0x51772D;
+            return CROP;
+        }
         FluidState fluid = state.getFluidState();
-        byte baseKind;
-        if (state.getRenderShape() == RenderShape.INVISIBLE) {
-            if (fluid.is(FluidTags.WATER)) {
-                baseKind = WATER;
-            } else if (fluid.is(FluidTags.LAVA)) {
-                baseKind = LAVA;
-            } else {
-                return AIR;
+        this.materials[id] = fluid.isEmpty() ? MapTranslucency.of(state) : null;
+        if (this.materials[id] == MapTranslucency.STAINED || this.materials[id] == MapTranslucency.STAINED_PANE) {
+            this.lightTint[id] = (byte) tintOf(state.getBlock().defaultMapColor().col);
+        } else if (this.emission[id] > 0) {
+            Block block = state.getBlock();
+            if (block == Blocks.SOUL_TORCH || block == Blocks.SOUL_WALL_TORCH || block == Blocks.SOUL_CAMPFIRE
+                    || block == Blocks.SOUL_LANTERN || block == Blocks.SOUL_FIRE) {
+                this.lightTint[id] = 4;
+            } else if (block == Blocks.REDSTONE_TORCH || block == Blocks.REDSTONE_WALL_TORCH) {
+                this.lightTint[id] = 1;
+            } else if (block == Blocks.SEA_LANTERN || block == Blocks.END_ROD) {
+                this.lightTint[id] = 7;
+            } else if (block == Blocks.NETHER_PORTAL) {
+                this.lightTint[id] = 6;
+            } else if (id >= this.lookOf.length || this.lookOf[id] < 0) {
+                this.lightTint[id] = (byte) tintOf(block.defaultMapColor().col);
             }
-        } else if (fluid.is(FluidTags.WATER) && !state.canOcclude()) {
+        }
+        byte baseKind;
+        boolean invisible = state.getRenderShape() == RenderShape.INVISIBLE;
+        boolean showFluid = invisible || !state.canOcclude();
+        if (showFluid && (fluid.getType() == Fluids.WATER || fluid.is(FluidTags.WATER))) {
             baseKind = WATER;
-        } else if (fluid.is(FluidTags.LAVA) && !state.canOcclude()) {
+        } else if (showFluid && (fluid.getType() == Fluids.LAVA || fluid.is(FluidTags.LAVA))) {
             baseKind = LAVA;
+        } else if (!fluid.isEmpty() && (invisible || state.getBlock() instanceof LiquidBlock)) {
+            // 其他流体保留自身地图色和发光等级，不套用水体的吸收与反射。
+            baseKind = FLUID;
+        } else if (invisible) {
+            return AIR;
         } else if (state.getBlock() instanceof LeavesBlock || state.is(BlockTags.LEAVES)) {
+            this.foliage[id] = true;
             baseKind = SOLID;
+        } else if (this.materials[id] != null) {
+            // 色表的 GLASS 还包含铁栏杆、蜡烛等镂空模型，而染色玻璃会被标成 SOLID。
+            baseKind = TRANSLUCENT;
         } else if (state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()
                 && !(state.getBlock() instanceof SnowLayerBlock)) {
             baseKind = PLANT;
@@ -212,7 +283,10 @@ public final class IsoBlockLooks {
 
         float height = 1.0F;
         boolean cube = baseKind == SOLID && state.isSolidRender();
-        if (baseKind == SOLID) {
+        if (isFluid(baseKind)) {
+            // 只缓存裸露液面的高度，连续液柱内部由瓦片烘焙器按上方方块判定。
+            height = Math.clamp(fluid.getOwnHeight(), 0.0625F, 8.0F / 9.0F);
+        } else if (baseKind == SOLID) {
             VoxelShape shape = state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
             if (!shape.isEmpty()) {
                 List<AABB> boxes = shape.toAabbs();
@@ -240,7 +314,7 @@ public final class IsoBlockLooks {
             this.sideTintWeight[id] = look.sideTintWeight();
             this.tint[id] = look.tint();
             this.constantTint[id] = look.constantTint();
-            if (look.kind() == AIR || (baseKind == SOLID && look.kind() == GLASS)) {
+            if ((look.kind() == AIR && this.emission[id] == 0) || (baseKind == SOLID && look.kind() == GLASS)) {
                 this.fullCube[id] = false;
                 return look.kind();
             }

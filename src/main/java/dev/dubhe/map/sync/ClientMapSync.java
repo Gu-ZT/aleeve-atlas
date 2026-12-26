@@ -253,6 +253,10 @@ public final class ClientMapSync {
                 break;
             }
             MapDimensionCache cache = manager.syncCache(pending.dimension());
+            if (cache != null && !cache.prepare(pending.data().chunkX(), pending.data().chunkZ())) {
+                current.writes.add(pending);
+                continue;
+            }
             if (cache != null && merge(cache, pending.data())) {
                 if (pending.dimension().equals(currentDim) && mc.level != null) {
                     manager.isoTiles().invalidateChunk(pending.data().chunkX(), pending.data().chunkZ(),

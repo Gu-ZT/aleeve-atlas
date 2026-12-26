@@ -11,13 +11,13 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.levelgen.Heightmap;
 import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
@@ -59,9 +59,17 @@ public final class IsoChunkShell {
     private final List<String> biomePalette;
     /// 16×16 列的地表群系色板索引（(z<<4)|x）。
     private final byte[] columnBiomes;
+    private final IsoBlockLight blockLight;
 
     public IsoChunkShell(int chunkX, int chunkZ, int minSectionY, int floorY, int maxY, long version,
             List<BlockState> blockPalette, short[][] sections, List<String> biomePalette, byte[] columnBiomes) {
+        this(chunkX, chunkZ, minSectionY, floorY, maxY, version, blockPalette, sections, biomePalette,
+                columnBiomes, IsoBlockLight.EMPTY);
+    }
+
+    IsoChunkShell(int chunkX, int chunkZ, int minSectionY, int floorY, int maxY, long version,
+            List<BlockState> blockPalette, short[][] sections, List<String> biomePalette, byte[] columnBiomes,
+            IsoBlockLight blockLight) {
         this.chunkX = chunkX;
         this.chunkZ = chunkZ;
         this.minSectionY = minSectionY;
@@ -76,6 +84,31 @@ public final class IsoChunkShell {
         this.sections = sections;
         this.biomePalette = List.copyOf(biomePalette);
         this.columnBiomes = columnBiomes;
+        this.blockLight = blockLight;
+    }
+
+    /// 只比较烘焙输入。时间戳仍由缓存与同步独立维护，不能凭时间戳推断可见地形已变化。
+    public boolean sameContents(IsoChunkShell other) {
+        return this == other || this.chunkX == other.chunkX && this.chunkZ == other.chunkZ
+                && this.minSectionY == other.minSectionY && this.floorY == other.floorY && this.maxY == other.maxY
+                && this.blockPalette.equals(other.blockPalette) && Arrays.equals(this.paletteStateIds, other.paletteStateIds)
+                && this.biomePalette.equals(other.biomePalette) && Arrays.equals(this.columnBiomes, other.columnBiomes)
+                && Arrays.deepEquals(this.sections, other.sections) && this.blockLight.sameLight(other.blockLight);
+    }
+
+    public int blockLightAt(int x, int y, int z) {
+        return this.blockLight.at(x, (y >> 4) - this.minSectionY, y, z);
+    }
+
+    /// 光照可能在地形包之后更新。只替换发生变化的快照，复用体素和色板。
+    public IsoChunkShell refreshLighting(Level level, LevelChunk chunk) {
+        if (this.isEmpty()) return this;
+        var source = level.getLightEngine().getLayerListener(LightLayer.BLOCK);
+        var light = this.blockLight.refresh(source, chunk.getPos(), this.minSectionY, this.sections.length);
+        if (light == this.blockLight) return this;
+        return new IsoChunkShell(this.chunkX, this.chunkZ, this.minSectionY, this.floorY, this.maxY,
+                Math.max(System.currentTimeMillis(), this.version + 1), this.blockPalette, this.sections,
+                this.biomePalette, this.columnBiomes, light);
     }
 
     public int chunkX() {
@@ -325,8 +358,10 @@ public final class IsoChunkShell {
             }
         }
 
+        var source = level.getLightEngine().getLayerListener(LightLayer.BLOCK);
         return new IsoChunkShell(pos.x(), pos.z(), loSec, floorY, topY, System.currentTimeMillis(),
-                palette, encodedSections, biomePalette, columnBiomes);
+                palette, encodedSections, biomePalette, columnBiomes,
+                IsoBlockLight.EMPTY.refresh(source, pos, loSec, secCount));
     }
 
     private static boolean isBuried(int s, int x, int y, int z, boolean[][] opaqueMasks) {
@@ -385,6 +420,8 @@ public final class IsoChunkShell {
             paletteTag.add(NbtUtils.writeBlockState(state));
         }
         paletteRoot.put("p", paletteTag);
+        // 可选字段放在已有的 NBT 边界内，新旧区块可共存于同一个区域文件和小队同步流。
+        this.blockLight.save(paletteRoot);
         NbtIo.write(paletteRoot, out);
 
         out.writeShort(this.sections.length);
@@ -453,6 +490,7 @@ public final class IsoChunkShell {
             throw new IOException("IsoChunkShell section count out of range: " + secCount);
         }
         short[][] sections = new short[secCount][];
+        byte[] encoded = null;
         for (int s = 0; s < secCount; s++) {
             int mode = in.readUnsignedByte();
             switch (mode) {
@@ -460,15 +498,19 @@ public final class IsoChunkShell {
                 case 1 -> sections[s] = new short[] { in.readShort() };
                 case 2 -> {
                     short[] sec = new short[SECTION_BLOCKS];
+                    if (encoded == null) encoded = new byte[SECTION_BLOCKS];
+                    in.readFully(encoded, 0, SECTION_BLOCKS);
                     for (int i = 0; i < SECTION_BLOCKS; i++) {
-                        sec[i] = (short) in.readUnsignedByte();
+                        sec[i] = (short) (encoded[i] & 255);
                     }
                     sections[s] = sec;
                 }
                 case 3 -> {
                     short[] sec = new short[SECTION_BLOCKS];
+                    if (encoded == null || encoded.length < SECTION_BLOCKS * 2) encoded = new byte[SECTION_BLOCKS * 2];
+                    in.readFully(encoded);
                     for (int i = 0; i < SECTION_BLOCKS; i++) {
-                        sec[i] = in.readShort();
+                        sec[i] = (short) ((encoded[i * 2] << 8) | (encoded[i * 2 + 1] & 255));
                     }
                     sections[s] = sec;
                 }
@@ -488,7 +530,7 @@ public final class IsoChunkShell {
         in.readFully(columnBiomes);
 
         return new IsoChunkShell(chunkX, chunkZ, minSectionY, floorY, maxY, version,
-                blockPalette, sections, biomePalette, columnBiomes);
+                blockPalette, sections, biomePalette, columnBiomes, IsoBlockLight.load(paletteRoot, secCount));
     }
 
     public static IsoChunkShell fromFlatForTest(int chunkX, int chunkZ, int y, BlockState state, String biomeId) {
