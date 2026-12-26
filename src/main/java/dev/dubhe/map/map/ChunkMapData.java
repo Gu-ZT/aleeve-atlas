@@ -1,15 +1,19 @@
 package dev.dubhe.map.map;
 
 import dev.dubhe.map.config.MapColorScheme;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.MapColor;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -29,6 +33,8 @@ public final class ChunkMapData {
     private final List<PixelState> palette;
     private final int[] stateIndices;
     private final int[] heights;
+    private byte @Nullable [] blockLight;
+    private volatile int @Nullable [] vanillaColors;
     private long version;
     private MapSlice slice = MapSlice.SURFACE;
 
@@ -76,12 +82,54 @@ public final class ChunkMapData {
         return this.palette.get(this.stateIndices[localZ * SIZE + localX]);
     }
 
+    /// 只有实际绘制 2D 原版配色时才生成，按色板项复用，避免每个像素都重新混色。
+    int vanillaColorAt(int x, int z, MapColor.Brightness brightness) {
+        int[] colors = this.vanillaColors;
+        if (colors == null) {
+            colors = ChunkColorizer.vanillaPalette(this.palette);
+            this.vanillaColors = colors;
+        }
+        return colors[this.stateIndices[z * SIZE + x] * 4 + brightness.id];
+    }
+
     public int[] heights() {
         return this.heights;
     }
 
     public int heightAt(int localX, int localZ) {
         return this.heights[localZ * SIZE + localX];
+    }
+
+    public int blockLightAt(int x, int z) {
+        return this.blockLight == null ? 0 : this.blockLight[z * SIZE + x] & 15;
+    }
+
+    /// 只在有光的区块分配亮度数组。光照包可能晚于地形到达，更新时保留原地表和洞穴切片。
+    public ChunkMapData refreshLighting(Level level) {
+        var source = level.getLightEngine().getLayerListener(LightLayer.BLOCK);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        byte[] values = null;
+        for (int i = 0; i < PIXELS; i++) {
+            if (this.stateIndices[i] == 0) continue;
+            int y = this.heights[i];
+            pos.set((this.chunkX << 4) + (i & 15), y + 1, (this.chunkZ << 4) + (i >> 4));
+            int light = source.getLightValue(pos);
+            var state = this.palette.get(this.stateIndices[i]).state();
+            if (!state.isSolidRender() || state.getLightEmission() > 0) {
+                light = Math.max(light, source.getLightValue(pos.setY(y)));
+            }
+            if (light > 0) {
+                if (values == null) values = new byte[PIXELS];
+                values[i] = (byte) light;
+            }
+        }
+        if (Arrays.equals(values, this.blockLight)) return this;
+        ChunkMapData copy = new ChunkMapData(this.chunkX, this.chunkZ, this.palette,
+                this.stateIndices, this.heights, this.version);
+        copy.slice = this.slice;
+        copy.vanillaColors = this.vanillaColors;
+        copy.blockLight = values;
+        return copy;
     }
 
     public int paletteSize() {
@@ -98,6 +146,7 @@ public final class ChunkMapData {
         if (paletteIndex < 0) {
             paletteIndex = this.palette.size();
             this.palette.add(state);
+            this.vanillaColors = null;
         }
         int index = localZ * SIZE + localX;
         this.stateIndices[index] = paletteIndex;
@@ -130,6 +179,7 @@ public final class ChunkMapData {
         tag.put("p", paletteTag);
         tag.putIntArray("i", this.stateIndices);
         tag.putIntArray("h", this.heights);
+        if (this.blockLight != null) tag.putByteArray("light", this.blockLight);
         return tag;
     }
 
@@ -157,6 +207,7 @@ public final class ChunkMapData {
         ChunkMapData data = new ChunkMapData(tag.getInt("x").orElse(0), tag.getInt("z").orElse(0),
                 palette, indices, heights, tag.getLongOr("v", 0L));
         int top = tag.getIntOr("slice_top", Integer.MAX_VALUE);
+        data.blockLight = tag.getByteArray("light").filter(array -> array.length == PIXELS).orElse(null);
         data.slice = top == Integer.MAX_VALUE ? MapSlice.SURFACE : top == Integer.MIN_VALUE ? MapSlice.FULL_CAVE
                 : MapSlice.layered(top, tag.getIntOr("slice_depth", 30));
         return data;
@@ -173,9 +224,9 @@ public final class ChunkMapData {
         return new ChunkPos(this.chunkX, this.chunkZ);
     }
 
-    /// 每列的方块状态及配色重算信息。
+    /// 每列的方块状态及配色重算信息。流体与半透明固体共用覆盖厚度和底层方块。
     public record PixelState(BlockState state, MapColor mapColor, MapColor vanillaMapColor,
-            BlockState groundState, MapColor groundMapColor, String biomeId, int fluidDepth) {
+            BlockState groundState, MapColor groundMapColor, String biomeId, int layerDepth) {
         public static final PixelState EMPTY = new PixelState(Blocks.AIR.defaultBlockState(),
                 MapColor.NONE, MapColor.NONE, Blocks.AIR.defaultBlockState(), MapColor.NONE, "", 0);
 
@@ -186,6 +237,10 @@ public final class ChunkMapData {
                     MapColor.NONE, "minecraft:plains", 0);
         }
 
+        public int fluidDepth() {
+            return this.state.getFluidState().isEmpty() ? 0 : this.layerDepth;
+        }
+
         private CompoundTag save() {
             CompoundTag tag = new CompoundTag();
             tag.put("s", NbtUtils.writeBlockState(this.state));
@@ -194,7 +249,7 @@ public final class ChunkMapData {
             tag.put("g", NbtUtils.writeBlockState(this.groundState));
             tag.putInt("n", this.groundMapColor.id);
             tag.putString("b", this.biomeId);
-            tag.putInt("d", this.fluidDepth);
+            tag.putInt("d", this.layerDepth);
             return tag;
         }
 
