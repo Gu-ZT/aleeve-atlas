@@ -89,6 +89,7 @@ public final class ClientStructures {
     }
 
     public static void sampled(int chunkX, int chunkZ) {
+        if (PENDING.isEmpty()) return;
         updateDimension();
         var pending = PENDING.remove(ChunkPos.pack(chunkX, chunkZ));
         if (pending != null) {

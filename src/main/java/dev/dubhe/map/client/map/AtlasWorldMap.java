@@ -1,6 +1,7 @@
 package dev.dubhe.map.client.map;
 
 import dev.dubhe.map.AleeveAtlas;
+import dev.dubhe.map.api.map.WorldMapClaimModeApi;
 import dev.dubhe.map.map.MapDimensionCache;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -17,6 +18,24 @@ public final class AtlasWorldMap {
 
     /// 打开世界地图界面，视野中心对齐玩家当前位置。
     public static void open() {
+        open(false);
+    }
+
+    /// 打开世界地图并进入区块声明模式；无可用提供器时不执行操作。
+    public static void openClaimMode() {
+        if (WorldMapClaimModeApi.activeProvider() == null) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        WorldMapScreen current = WorldMapScreen.active();
+        if (current != null && minecraft.gui.screen() == current) {
+            current.enableClaimMode();
+            return;
+        }
+        open(true);
+    }
+
+    private static void open(boolean claimMode) {
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
         if (player == null) {
@@ -28,7 +47,7 @@ public final class AtlasWorldMap {
         }
         MapDimensionCache cache = manager.displayCache();
         MapCanvas mapCanvas = canvas();
-        minecraft.gui.setScreen(new WorldMapScreen(mapCanvas, cache, player.getX(), player.getZ()));
+        minecraft.gui.setScreen(new WorldMapScreen(mapCanvas, cache, player.getX(), player.getZ(), claimMode));
     }
 
     /// 资源重载后标记画布失效，下次打开时重新注册纹理。
