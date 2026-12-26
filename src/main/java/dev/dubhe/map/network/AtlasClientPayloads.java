@@ -44,4 +44,12 @@ public final class AtlasClientPayloads {
     public static void handle(TerritorySyncPayload payload, IPayloadContext context) {
         ClientTerritorySync.handle(payload, context);
     }
+
+    public static void handle(dev.dubhe.map.iso.IsoSyncPayloads.IsoDigestPayload payload, IPayloadContext context) {
+        dev.dubhe.map.client.iso.ClientIsoSync.handleDigest(payload, context);
+    }
+
+    public static void handle(dev.dubhe.map.iso.IsoSyncPayloads.IsoDeltaPayload payload, IPayloadContext context) {
+        dev.dubhe.map.client.iso.ClientIsoSync.handleDelta(payload, context);
+    }
 }

@@ -8,6 +8,7 @@ import dev.dubhe.map.client.map.WorldMapScreen;
 import dev.dubhe.map.config.AtlasClientConfig;
 import dev.dubhe.map.config.MinimapShape;
 import dev.dubhe.map.config.ConfigBounds;
+import dev.dubhe.map.config.NonTeamVisibility;
 import dev.dubhe.map.config.RadarDotShape;
 import dev.dubhe.map.config.RadarDisplayMode;
 import dev.dubhe.map.map.MapPalette;
@@ -20,10 +21,12 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import dev.dubhe.map.client.map.AtlasRenderPipelines;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.SpawnEggItem;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -45,6 +48,10 @@ public final class RadarRenderer {
     private static final float ICON_SCALE = 0.5F;
     /// 掉落物合并粒度（像素），同格内只绘制一个圆点。
     private static final double ITEM_MERGE_PIXELS = 4.0;
+    /// 相差 12 格时，标记的不透明度降至上下限的中点。
+    private static final double HALF_FADE_HEIGHT = 12.0;
+    private static final float NEAR_ALPHA = 0.88F;
+    private static final float FAR_ALPHA = 0.16F;
     /// 皮肤未就绪时的占位纹理。
     private static final ResourceLocation DEFAULT_SKIN_TEXTURE =
             ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
@@ -55,40 +62,21 @@ public final class RadarRenderer {
     /// 在小地图上绘制雷达标记。
     public static void render(GuiGraphics graphics, AtlasClientConfig config,
             MinimapLayout layout, Minecraft minecraft, double rotationDegrees) {
+        if (minecraft.level == null) {
+            return;
+        }
         boolean circular = config.minimap.shape == MinimapShape.CIRCLE;
-        renderMarkers(graphics, config, minecraft, new MarkerProjection() {
+        renderMarkers(graphics, config, minecraft, minecraft.level.dimension(), new MarkerProjection() {
             @Override
-            public double screenX(Vec3 position) {
-                return layout.rotatedScreenPoint(position.x, position.z, rotationDegrees)[0];
-            }
-
-            @Override
-            public double screenY(Vec3 position) {
-                return layout.rotatedScreenPoint(position.x, position.z, rotationDegrees)[1];
+            public double[] project(Vec3 position) {
+                return layout.rotatedScreenPoint(position.x, position.y, position.z, rotationDegrees);
             }
 
             @Override
             public boolean contains(double screenX, double screenY, double margin) {
-                double centerX = layout.x() + layout.size() / 2.0;
-                double centerY = layout.y() + layout.size() / 2.0;
-                if (circular) {
-                    double dx = screenX - centerX;
-                    double dy = screenY - centerY;
-                    return Math.hypot(dx, dy)
-                            <= layout.size() / 2.0 - MinimapLayout.CLIP_INSET - margin;
-                }
-                return screenX >= layout.x() + MinimapLayout.CLIP_INSET + margin
-                        && screenX <= layout.x() + layout.size()
-                                - MinimapLayout.CLIP_INSET - margin
-                        && screenY >= layout.y() + MinimapLayout.CLIP_INSET + margin
-                        && screenY <= layout.y() + layout.size()
-                                - MinimapLayout.CLIP_INSET - margin;
+                return layout.contains(screenX, screenY, circular, margin);
             }
 
-            @Override
-            public double[] fit(double x, double y, double margin) {
-                return layout.fitInside(x, y, circular, margin, 0.0);
-            }
         });
     }
 
@@ -96,15 +84,31 @@ public final class RadarRenderer {
     public static void renderOnWorldMap(GuiGraphics graphics, AtlasClientConfig config,
             Minecraft minecraft, double centerX, double centerZ, float pixelsPerChunk,
             int viewWidth, int viewHeight) {
-        renderMarkers(graphics, config, minecraft, new MarkerProjection() {
-            @Override
-            public double screenX(Vec3 position) {
-                return viewWidth / 2.0 + (position.x - centerX) * pixelsPerChunk;
-            }
+        if (minecraft.level == null) {
+            return;
+        }
+        renderOnWorldMap(graphics, config, minecraft, minecraft.level.dimension(),
+                centerX, centerZ, pixelsPerChunk, viewWidth, viewHeight);
+    }
 
+    /// 在指定维度的世界地图上绘制雷达标记；跨维度时仅展示该维度的远端玩家。
+    public static void renderOnWorldMap(GuiGraphics graphics, AtlasClientConfig config,
+            Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
+            float pixelsPerChunk, int viewWidth, int viewHeight) {
+        renderOnWorldMap(graphics, config, minecraft, viewedDimension, centerX, centerZ,
+                pixelsPerChunk, viewWidth, viewHeight, false);
+    }
+
+    public static void renderOnWorldMap(GuiGraphics graphics, AtlasClientConfig config,
+            Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
+            float pixelsPerChunk, int viewWidth, int viewHeight, boolean isometric) {
+        double centerV = isometric ? dev.dubhe.map.iso.IsoProjection.v(64.0, centerZ) : centerZ;
+        renderMarkers(graphics, config, minecraft, viewedDimension, new MarkerProjection() {
             @Override
-            public double screenY(Vec3 position) {
-                return viewHeight / 2.0 + (position.z - centerZ) * pixelsPerChunk;
+            public double[] project(Vec3 position) {
+                double v = isometric ? dev.dubhe.map.iso.IsoProjection.v(position.y, position.z) : position.z;
+                return new double[] { viewWidth / 2.0 + (position.x - centerX) * pixelsPerChunk,
+                        viewHeight / 2.0 + (v - centerV) * pixelsPerChunk };
             }
 
             @Override
@@ -116,91 +120,113 @@ public final class RadarRenderer {
     }
 
     private static void renderMarkers(GuiGraphics graphics, AtlasClientConfig config,
-            Minecraft minecraft, MarkerProjection projection) {
+            Minecraft minecraft, ResourceKey<Level> targetDimension, MarkerProjection projection) {
         ClientLevel level = minecraft.level;
         LocalPlayer player = minecraft.player;
-        if (level == null || player == null) {
+        if (level == null || player == null || targetDimension == null) {
             return;
         }
-        if (config.radar.displayMode == RadarDisplayMode.OFF) {
+        if (!RadarStyle.anyCategoryActive(config.radar)) {
             return;
         }
-        RadarDisplayMode mode = config.radar.displayMode;
-        boolean showIcons = mode == RadarDisplayMode.ICON;
+        boolean sameDimension = targetDimension.equals(level.dimension());
         boolean playerListDown = playerListHeld(minecraft);
-        boolean expandAllIcons = showIcons || mode == RadarDisplayMode.HYBRID && playerListDown;
-        boolean showNames = config.radar.nameDisplay.visible(playerListDown);
-        int dotSize = ConfigBounds.clamp(config.radar.dotSize, 2, 12);
         Set<Long> itemDots = new HashSet<>();
         int maxDistance = AtlasSession.maxRadarDistance();
         double maxDistanceSq = (double) maxDistance * maxDistance;
 
-        List<RadarTarget<Entity>> targets = collectTargets(
-                level.entitiesForRendering(),
-                ClientPlayerPositions.remotePlayers(),
-                Entity::getUUID);
-
+        var remote = ClientPlayerPositions.remotePlayersIn(targetDimension);
+        Set<UUID> seen = remote.isEmpty() ? null : new HashSet<>();
         float partialTick = minecraft.getTimer().getGameTimeDeltaPartialTick(false);
-        for (RadarTarget<Entity> target : targets) {
-            Entity entity = target.entity();
-            boolean sharedPlayer = entity instanceof Player
-                    && (RadarStyle.isTeammate(entity) || ClientPlayerPositions.sharedVisible(entity.getUUID()));
-            if (entity == player || entity.isRemoved()
-                    || (!sharedPlayer && entity.distanceToSqr(player) > maxDistanceSq)) {
-                continue;
-            }
-            RadarCategory category = RadarCategory.classify(entity);
-            if (category == null
-                    || !RadarStyle.visible(config.radar.categories, category)) {
-                continue;
-            }
-            float opacity = 1.0F;
-            if (category == RadarCategory.PLAYER && !RadarStyle.isTeammate(entity)) {
-                opacity = VisibilityGate.opacity(level, player, entity);
-                if (opacity <= 0.0F) {
+        double playerY = player.getPosition(partialTick).y;
+        RadarStyle.ResolvedCategory[] styles = new RadarStyle.ResolvedCategory[RadarCategory.values().length];
+        for (int pass = sameDimension ? 0 : 1; pass < (remote.isEmpty() ? 1 : 2); pass++) {
+            boolean loaded = pass == 0;
+            Iterable<? extends Entity> entities = loaded ? level.entitiesForRendering() : remote;
+            for (Entity entity : entities) {
+                if (seen != null && !seen.add(entity.getUUID()) && !loaded) continue;
+                boolean sharedPlayer = entity instanceof Player
+                        && (RadarStyle.isTeammate(entity)
+                                || ClientPlayerPositions.sharedVisible(entity.getUUID(), targetDimension));
+                if (entity == player || entity.isRemoved()
+                        || (sameDimension && !sharedPlayer && entity.distanceToSqr(player) > maxDistanceSq)) {
                     continue;
                 }
-            }
-            // 已加载实体与小地图中心使用同一帧插值；同步代理不参与世界 tick，不能使用其旧坐标插值。
-            Vec3 position = selectPosition(
-                    target.loaded(),
-                    () -> entity.getPosition(partialTick),
-                    entity::position);
-            double screenX = projection.screenX(position);
-            double screenY = projection.screenY(position);
-            boolean drawHead = opacity >= 1.0F && category == RadarCategory.PLAYER
-                    && shouldDrawPlayerHead(mode, playerListDown);
-            boolean drawIcon = opacity >= 1.0F && expandAllIcons
-                    && category != RadarCategory.ITEM;
-            double margin = drawHead ? Math.sqrt(2.0) * HEAD_SIZE / 2.0 + 1.0
-                    : drawIcon ? Math.sqrt(2.0) * ICON_SIZE / 2.0 + 1.0 : (dotSize + 2) / 2.0 + 1.0;
-            if (!projection.contains(screenX, screenY, margin)) {
-                continue;
-            }
-            double[] fitted = projection.fit(screenX, screenY, margin);
-            screenX = fitted[0];
-            screenY = fitted[1];
-            // 头像和物品图标没有透明度参数，渐隐阶段改用圆点保持同样的衰减规则。
-            if (drawHead) {
-                drawPlayerHead(graphics, entity, screenX, screenY);
-            } else if (!(drawIcon && drawEntityIcon(graphics, entity, screenX, screenY))) {
-                int color = applyOpacity(
-                        RadarStyle.color(config.radar.categories, category, entity), opacity);
-                if (category == RadarCategory.HOSTILE) {
-                    color = applyHeightShade(color, entity.getY() - player.getY());
-                }
-                if (category == RadarCategory.ITEM
-                        && !itemDots.add(packScreen(screenX, screenY))) {
+                RadarCategory category = RadarCategory.classify(entity);
+                if (category == null
+                        || !RadarStyle.visible(config.radar.categories, category)) {
                     continue;
                 }
-                if (category == RadarCategory.PLAYER && RadarStyle.isTeammate(entity)) {
-                    drawTeamOutline(graphics, screenX, screenY, entity, config.radar.dotShape, dotSize);
+                RadarStyle.ResolvedCategory resolved = styles[category.ordinal()];
+                if (resolved == null) {
+                    resolved = RadarStyle.resolve(config.radar, category);
+                    styles[category.ordinal()] = resolved;
                 }
-                drawDot(graphics, screenX, screenY, dotSize, color, config.radar.dotShape);
-            }
-            if (showNames) {
-                drawName(graphics, minecraft, projection, entity, screenX, screenY, margin, opacity,
-                        config.radar.nameScale);
+                RadarDisplayMode mode = resolved.displayMode();
+                if (mode == RadarDisplayMode.OFF) {
+                    continue;
+                }
+                boolean expandAllIcons = mode == RadarDisplayMode.ICON
+                        || (mode == RadarDisplayMode.HYBRID && playerListDown);
+                boolean showNames = resolved.nameDisplay().visible(playerListDown);
+                int dotSize = resolved.dotSize();
+                RadarDotShape dotShape = resolved.dotShape();
+
+                float opacity = 1.0F;
+                if (category == RadarCategory.PLAYER && !RadarStyle.isTeammate(entity)) {
+                    if (sameDimension) {
+                        opacity = VisibilityGate.opacity(level, player, entity);
+                        if (opacity <= 0.0F) {
+                            continue;
+                        }
+                    } else {
+                        NonTeamVisibility policy = AtlasSession.nonTeamVisibility();
+                        if (policy == NonTeamVisibility.NEVER
+                                || (policy == NonTeamVisibility.VISIBLE_ONLY
+                                        && !ClientPlayerPositions.sharedVisible(entity.getUUID(), targetDimension))) {
+                            continue;
+                        }
+                    }
+                }
+                // 已加载实体与小地图中心使用同一帧插值；同步代理不参与世界 tick，不能使用其旧坐标插值。
+                Vec3 position = loaded ? entity.getPosition(partialTick) : entity.position();
+                double[] screen = projection.project(position);
+                double screenX = screen[0];
+                double screenY = screen[1];
+                boolean drawHead = opacity >= 1.0F && category == RadarCategory.PLAYER
+                        && shouldDrawPlayerHead(mode, playerListDown);
+                boolean drawIcon = opacity >= 1.0F && expandAllIcons
+                        && category != RadarCategory.ITEM;
+                double margin = drawHead ? Math.sqrt(2.0) * HEAD_SIZE / 2.0 + 1.0
+                        : drawIcon ? Math.sqrt(2.0) * ICON_SIZE / 2.0 + 1.0 : (dotSize + 2) / 2.0 + 1.0;
+                if (!projection.contains(screenX, screenY, margin)) {
+                    continue;
+                }
+                // 头像和物品图标没有透明度参数，渐隐阶段改用圆点保持同样的衰减规则。
+                if (drawHead) {
+                    drawPlayerHead(graphics, entity, screenX, screenY);
+                } else if (!(drawIcon && drawEntityIcon(graphics, entity, screenX, screenY))) {
+                    if (category == RadarCategory.ITEM
+                            && !itemDots.add(packScreen(screenX, screenY))) {
+                        continue;
+                    }
+                    // 同维度的同步玩家没有本地方块光，退回当前天光。跨维度不比较高度或套用本地光照。
+                    int light = loaded ? level.getMaxLocalRawBrightness(entity.blockPosition())
+                            : sameDimension ? 15 - level.getSkyDarken() : 15;
+                    double deltaY = sameDimension ? position.y - playerY : 0.0;
+                    if (category == RadarCategory.PLAYER && RadarStyle.isTeammate(entity)) {
+                        var team = TeamProviders.active().teamIdOf(entity.getUUID());
+                        int outline = dotColor(TeamProviders.active().teamColor(team), light, deltaY, opacity);
+                        drawDot(graphics, screenX, screenY, dotSize + 2, outline, dotShape);
+                    }
+                    int color = dotColor(RadarStyle.color(config.radar.categories, category, entity),
+                            light, deltaY, opacity);
+                    drawDot(graphics, screenX, screenY, dotSize, color, dotShape);
+                }
+                if (showNames) {
+                    drawName(graphics, minecraft, projection, entity, screenX, screenY, margin, opacity,
+                            config.radar.nameScale);
+                }
             }
         }
     }
@@ -280,35 +306,17 @@ public final class RadarRenderer {
 
     /// 地图坐标转换与视口裁剪。
     private interface MarkerProjection {
-        double screenX(Vec3 position);
-
-        double screenY(Vec3 position);
+        double[] project(Vec3 position);
 
         boolean contains(double x, double y, double margin);
-
-        /// 将标记中心限制在地图边界内，世界地图默认无需调整。
-        default double[] fit(double x, double y, double margin) {
-            return new double[] { x, y };
-        }
     }
 
-    /// 高度差明暗：高于玩家偏亮、低于偏暗，幅度限制在 70%~130%。
-    private static int applyHeightShade(int argb, double deltaY) {
-        double ratio = 1.0 + Math.max(-0.3, Math.min(0.3, deltaY / 64.0));
-        int percent = (int) Math.round(ratio * 100.0);
-        return MapPalette.scale(argb, percent);
-    }
-
-    /// 同队玩家圆点外层描边为队伍颜色。
-    private static void drawTeamOutline(GuiGraphics graphics, double screenX, double screenZ,
-            Entity entity, RadarDotShape shape, int size) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null) {
-            return;
-        }
-        var team = TeamProviders.active().teamIdOf(entity.getUUID());
-        int color = TeamProviders.active().teamColor(team);
-        drawDot(graphics, screenX, screenZ, size + 2, color, shape);
+    /// 光照只调明暗，高差只调透明度。上下对称的曲线让小幅跳跃不闪烁，远处仍保留淡点。
+    static int dotColor(int argb, int light, double deltaY, float visibility) {
+        int brightness = 70 + 2 * Math.clamp(light, 0, 15);
+        double distance = deltaY / HALF_FADE_HEIGHT;
+        float alpha = FAR_ALPHA + (NEAR_ALPHA - FAR_ALPHA) / (float) (1.0 + distance * distance);
+        return applyOpacity(MapPalette.scale(argb, brightness), visibility * alpha);
     }
 
     /// 把屏幕坐标按 4 像素粒度打包，用于合并同格掉落物。

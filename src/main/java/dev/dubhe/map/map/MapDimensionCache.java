@@ -1,5 +1,7 @@
 package dev.dubhe.map.map;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
@@ -12,13 +14,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.HashMap;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.locks.LockSupport;
 
 /// 单维度的区块地图缓存。
 ///
@@ -32,23 +35,57 @@ public final class MapDimensionCache {
     private static final int MAX_LOADED_REGIONS = 32;
 
     private final Path dimensionDir;
-    private final Map<Long, ChunkMapData> chunks = new HashMap<>();
+    private final Object ioLock = new Object();
+    private final Long2ObjectOpenHashMap<ChunkMapData> chunks = new Long2ObjectOpenHashMap<>();
+    private final RegionReads<RegionFile> reads = new RegionReads<>();
     private long revision;
     /// 访问顺序即 LRU 顺序。
-    private final Map<Long, RegionFile> loadedRegions = new LinkedHashMap<>(16, 0.75F,
-            true);
+    private final Long2ObjectLinkedOpenHashMap<RegionFile> loadedRegions = new Long2ObjectLinkedOpenHashMap<>();
 
     public MapDimensionCache(Path dimensionDir) {
         this.dimensionDir = dimensionDir;
     }
 
-    public Optional<ChunkMapData> get(int chunkX, int chunkZ) {
+    /// 仅对已就绪的区域执行采样或合并，读取中的区域不能被当作未探索区域。
+    public synchronized boolean prepare(int chunkX, int chunkZ) {
+        int rx = chunkX >> REGION_SHIFT;
+        int rz = chunkZ >> REGION_SHIFT;
+        long key = ChunkPos.asLong(rx, rz);
+        if (this.loadedRegions.containsKey(key)) return true;
+        var future = this.reads.request(key, () -> this.readRegion(rx, rz));
+        if (future == null || !future.isDone()) return false;
+        this.regionFor(rx, rz);
+        return true;
+    }
+
+    /// 渲染线程查询，可在后续帧重试。
+    public synchronized Optional<ChunkMapData> peek(int x, int z) {
+        return this.prepare(x, z) ? this.get(x, z) : Optional.empty();
+    }
+
+    /// 烘焙线程在缓存锁外等待，避免解压大区域时阻塞主线程。
+    public Optional<ChunkMapData> forBake(int x, int z) {
+        int rx = x >> REGION_SHIFT;
+        int rz = z >> REGION_SHIFT;
+        long key = ChunkPos.asLong(rx, rz);
+        while (true) {
+            CompletableFuture<RegionFile> future;
+            synchronized (this) {
+                if (this.loadedRegions.containsKey(key)) return this.get(x, z);
+                future = this.reads.request(key, () -> this.readRegion(rx, rz));
+                if (future != null && future.isDone()) return this.get(x, z);
+            }
+            if (future != null) future.join();
+            else LockSupport.parkNanos(1_000_000L);
+        }
+    }
+
+    public synchronized Optional<ChunkMapData> get(int chunkX, int chunkZ) {
         long key = ChunkPos.asLong(chunkX, chunkZ);
         ChunkMapData cached = this.chunks.get(key);
         if (cached != null) {
             // 内存命中也要刷新所属区域的 LRU 顺序，避免热点区域被误淘汰。
-            // loadedRegions 为访问序 LinkedHashMap，get 的副作用即把该区域移到队尾。
-            this.loadedRegions.get(ChunkPos.asLong(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
+            this.loadedRegions.getAndMoveToLast(ChunkPos.asLong(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
             return Optional.of(cached);
         }
         RegionFile region = this.regionFor(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
@@ -64,14 +101,14 @@ public final class MapDimensionCache {
     ///
     /// 从内存的区域条目中移除并标记脏，实际的磁盘写入交由 `flush` 批量完成。
     /// 单次方块变更即写盘会在爆炸等场景下反复重写整个区域文件。
-    public void invalidate(int chunkX, int chunkZ) {
+    public synchronized void invalidate(int chunkX, int chunkZ) {
         this.revision++;
         this.chunks.remove(ChunkPos.asLong(chunkX, chunkZ));
         this.regionFor(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT)
                 .remove(chunkX & (REGION_SIZE - 1), chunkZ & (REGION_SIZE - 1));
     }
 
-    public void put(ChunkMapData data) {
+    public synchronized void put(ChunkMapData data) {
         this.revision++;
         long key = ChunkPos.asLong(data.chunkX(), data.chunkZ());
         this.chunks.put(key, data);
@@ -81,16 +118,16 @@ public final class MapDimensionCache {
     }
 
     /// 当前已访问的内存区块；同步全量地图应使用 snapshotForSync。
-    public List<ChunkMapData> loadedChunks() {
+    public synchronized List<ChunkMapData> loadedChunks() {
         return List.copyOf(this.chunks.values());
     }
 
-    public long revision() {
+    public synchronized long revision() {
         return this.revision;
     }
 
     /// 主线程捕获已加载区域的快照；磁盘遍历与解压由后台线程完成，不改变渲染缓存的 LRU。
-    public SyncSnapshot snapshotForSync() {
+    public synchronized SyncSnapshot snapshotForSync() {
         Map<Path, List<ChunkMapData>> regions = new HashMap<>();
         for (RegionFile region : this.loadedRegions.values()) {
             regions.put(region.path, List.copyOf(region.entries.values()));
@@ -102,34 +139,12 @@ public final class MapDimensionCache {
     public record SyncSnapshot(Path directory, Map<Path, List<ChunkMapData>> loaded) {
         /// 远景只读取视口内已存在的区域，不遍历空区块，也不扰动渲染缓存的 LRU。
         public List<ChunkMapData> readBounds(int minX, int minZ, int maxX, int maxZ) throws IOException {
-            List<ChunkMapData> result = new ArrayList<>();
-            for (var entry : loaded.entrySet()) {
-                if (intersects(entry.getKey(), minX, minZ, maxX, maxZ)) result.addAll(entry.getValue());
-            }
-            if (Files.isDirectory(directory)) {
-                try (var paths = Files.newDirectoryStream(directory, "r.*.*.nbt")) {
-                    for (Path path : paths) {
-                        if (!loaded.containsKey(path) && intersects(path, minX, minZ, maxX, maxZ)) {
-                            result.addAll(new RegionFile(path).entries.values());
-                        }
-                    }
-                }
-            }
-            result.removeIf(data -> data.chunkX() < minX || data.chunkX() >= maxX
-                    || data.chunkZ() < minZ || data.chunkZ() >= maxZ);
-            return result;
+            return this.index().readBounds(minX, minZ, maxX, maxZ);
         }
 
-        private static boolean intersects(Path path, int minX, int minZ, int maxX, int maxZ) {
-            String[] parts = path.getFileName().toString().split("\\.");
-            if (parts.length != 4) return false;
-            try {
-                long x = Long.parseLong(parts[1]) * REGION_SIZE;
-                long z = Long.parseLong(parts[2]) * REGION_SIZE;
-                return x < maxX && z < maxZ && x + REGION_SIZE > minX && z + REGION_SIZE > minZ;
-            } catch (NumberFormatException e) {
-                return false;
-            }
+        public RegionIndex<ChunkMapData> index() throws IOException {
+            return new RegionIndex<>(this.directory, "nbt", this.loaded,
+                    path -> new RegionFile(path).entries.values(), ChunkMapData::chunkX, ChunkMapData::chunkZ);
         }
 
         public List<ChunkMapData> readAll() throws IOException {
@@ -150,7 +165,7 @@ public final class MapDimensionCache {
 
     /// 该缓存对应的维度目录（诊断用）。
     /// 当前驻留的区域文件数（诊断与 LRU 测试用）。
-    public int loadedRegionCount() {
+    public synchronized int loadedRegionCount() {
         return this.loadedRegions.size();
     }
 
@@ -158,23 +173,42 @@ public final class MapDimensionCache {
         return this.dimensionDir;
     }
 
+    private record DirtyRegionSnapshot(Path path, Map<Long, ChunkMapData> entries) {
+    }
+
     public void flush() {
-        for (RegionFile region : this.loadedRegions.values()) {
-            if (region.dirty) {
-                region.save();
+        List<DirtyRegionSnapshot> snapshots;
+        synchronized (this) {
+            snapshots = new ArrayList<>();
+            for (RegionFile region : this.loadedRegions.values()) {
+                if (region.dirty) {
+                    snapshots.add(new DirtyRegionSnapshot(region.path, Map.copyOf(region.entries)));
+                    region.dirty = false;
+                }
+            }
+        }
+        if (snapshots.isEmpty()) {
+            return;
+        }
+        synchronized (this.ioLock) {
+            for (DirtyRegionSnapshot snapshot : snapshots) {
+                RegionFile.writeSnapshot(snapshot.path(), snapshot.entries());
             }
         }
     }
 
+    private RegionFile readRegion(int regionX, int regionZ) {
+        return new RegionFile(this.dimensionDir.resolve("r." + regionX + "." + regionZ + ".nbt"));
+    }
+
     private RegionFile regionFor(int regionX, int regionZ) {
         long key = ChunkPos.asLong(regionX, regionZ);
-        RegionFile existing = this.loadedRegions.get(key);
+        RegionFile existing = this.loadedRegions.getAndMoveToLast(key);
         if (existing != null) {
             return existing;
         }
         this.evictRegionsIfNeeded();
-        RegionFile created = new RegionFile(
-                this.dimensionDir.resolve("r." + regionX + "." + regionZ + ".nbt"));
+        RegionFile created = this.reads.take(key, () -> this.readRegion(regionX, regionZ));
         this.loadedRegions.put(key, created);
         return created;
     }
@@ -205,7 +239,7 @@ public final class MapDimensionCache {
     /// 区域文件：32×32 区块的集合。
     private static final class RegionFile {
         private final Path path;
-        private final Map<Long, ChunkMapData> entries = new HashMap<>();
+        private final Long2ObjectOpenHashMap<ChunkMapData> entries = new Long2ObjectOpenHashMap<>();
         private boolean dirty;
 
         private RegionFile(Path path) {
@@ -260,25 +294,32 @@ public final class MapDimensionCache {
         }
 
         private void save() {
+            if (writeSnapshot(this.path, Map.copyOf(this.entries))) {
+                this.dirty = false;
+            }
+        }
+
+        private static boolean writeSnapshot(Path path, Map<Long, ChunkMapData> entries) {
             CompoundTag tag = new CompoundTag();
             CompoundTag chunksTag = new CompoundTag();
-            for (Map.Entry<Long, ChunkMapData> entry : this.entries.entrySet()) {
+            for (Map.Entry<Long, ChunkMapData> entry : entries.entrySet()) {
                 chunksTag.put(Long.toString(entry.getKey()), entry.getValue().save());
             }
             tag.put("chunks", chunksTag);
-            Path temporary = this.path.resolveSibling(this.path.getFileName() + ".tmp");
+            Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
             try {
-                Files.createDirectories(this.path.getParent());
+                Files.createDirectories(path.getParent());
                 NbtIo.writeCompressed(tag, temporary);
                 try {
-                    Files.move(temporary, this.path, StandardCopyOption.ATOMIC_MOVE,
+                    Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE,
                             StandardCopyOption.REPLACE_EXISTING);
                 } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temporary, this.path, StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
                 }
-                this.dirty = false;
+                return true;
             } catch (IOException e) {
-                LOGGER.warn("Failed to write map region {}", this.path, e);
+                LOGGER.warn("Failed to write map region {}", path, e);
+                return false;
             }
         }
     }

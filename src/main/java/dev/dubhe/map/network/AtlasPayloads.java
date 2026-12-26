@@ -54,5 +54,19 @@ public final class AtlasPayloads {
         });
         registrar.playToClient(TerritorySyncPayload.TYPE, TerritorySyncPayload.STREAM_CODEC,
                 (payload, context) -> AtlasClientPayloads.handle(payload, context));
+
+        PayloadRegistrar isoRegistrar = event.registrar(dev.dubhe.map.iso.IsoSyncPayloads.PROTOCOL_VERSION).optional();
+        isoRegistrar.playBidirectional(dev.dubhe.map.iso.IsoSyncPayloads.IsoDigestPayload.TYPE,
+                dev.dubhe.map.iso.IsoSyncPayloads.IsoDigestPayload.STREAM_CODEC, (payload, context) -> {
+                    if (context.flow().isClientbound()) AtlasClientPayloads.handle(payload, context);
+                    else dev.dubhe.map.iso.ServerIsoSync.handleDigest(payload, context);
+                });
+        PayloadRegistrar isoDeltaRegistrar = event.registrar(dev.dubhe.map.iso.IsoSyncPayloads.PROTOCOL_VERSION)
+                .executesOn(HandlerThread.NETWORK).optional();
+        isoDeltaRegistrar.playBidirectional(dev.dubhe.map.iso.IsoSyncPayloads.IsoDeltaPayload.TYPE,
+                dev.dubhe.map.iso.IsoSyncPayloads.IsoDeltaPayload.STREAM_CODEC, (payload, context) -> {
+                    if (context.flow().isClientbound()) AtlasClientPayloads.handle(payload, context);
+                    else dev.dubhe.map.iso.ServerIsoSync.handleDelta(payload, context);
+                });
     }
 }

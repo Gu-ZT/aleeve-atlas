@@ -130,12 +130,12 @@ public final class MapInteractionSelfTest {
         } else if (step == 14) {
             verifyCanvas(minecraft);
         } else {
-            AtlasClientConfigs.CONFIG.minimap.colorScheme = MapColorScheme.BIOME_SHADE;
+            AtlasClientConfigs.CONFIG.map.colorScheme = MapColorScheme.BIOME_SHADE;
             AtlasClientMap.manager().tick(minecraft.level);
             Screenshot.grab(minecraft.gameDirectory, "atlas-biome-shade.png",
                     minecraft.getMainRenderTarget(),
                     message -> LOGGER.info("Biome map screenshot: {}", message.getString()));
-            AtlasClientConfigs.CONFIG.minimap.colorScheme = MapColorScheme.VANILLA;
+            AtlasClientConfigs.CONFIG.map.colorScheme = MapColorScheme.VANILLA;
             AtlasClientMap.manager().tick(minecraft.level);
         }
     }
@@ -248,9 +248,9 @@ public final class MapInteractionSelfTest {
     }
 
     private static void verifyImmediateZoom(Minecraft minecraft) {
-        boolean smooth = AtlasClientConfigs.CONFIG.worldMap.smoothZoom;
+        boolean smooth = AtlasClientConfigs.CONFIG.map.smoothZoom;
         try {
-            AtlasClientConfigs.CONFIG.worldMap.smoothZoom = false;
+            AtlasClientConfigs.CONFIG.map.smoothZoom = false;
             AtlasWorldMap.open();
             WorldMapScreen screen = (WorldMapScreen) minecraft.screen;
             var field = WorldMapScreen.class.getDeclaredField("pixelsPerChunk");
@@ -268,7 +268,7 @@ public final class MapInteractionSelfTest {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         } finally {
-            AtlasClientConfigs.CONFIG.worldMap.smoothZoom = smooth;
+            AtlasClientConfigs.CONFIG.map.smoothZoom = smooth;
             minecraft.setScreen(null);
         }
     }
