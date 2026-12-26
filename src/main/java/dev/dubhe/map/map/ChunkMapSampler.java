@@ -3,10 +3,18 @@ package dev.dubhe.map.map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.GlowLichenBlock;
+import net.minecraft.world.level.block.HangingRootsBlock;
+import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
@@ -17,6 +25,22 @@ import net.minecraft.world.level.material.MapColor;
 /// 每列自顶向下寻找具有地图色的方块，并保存重算配色所需的高度、流体和群系信息。
 public final class ChunkMapSampler {
     private ChunkMapSampler() {
+    }
+
+    /// 忽略可替换的地面与附着植株（如草、高草、蕨、藤蔓、枯叶堆等），避免遮挡实际地表并产生虚假高度阴影。
+    /// 流体与积雪虽在原版中也属于 replaceable，但不属于植株，必须保留。
+    public static boolean isIgnoredReplaceablePlant(BlockState state) {
+        if (state.isAir() || !state.getFluidState().isEmpty()) {
+            return false;
+        }
+        if (!state.canBeReplaced() && !state.is(BlockTags.REPLACEABLE)) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return block instanceof BushBlock
+                || block instanceof VineBlock
+                || block instanceof HangingRootsBlock
+                || block instanceof GlowLichenBlock;
     }
 
     /// 采样一个已加载区块；区块未加载时返回 {@code null}。
@@ -35,7 +59,9 @@ public final class ChunkMapSampler {
         ChunkMapData data = new ChunkMapData(pos.x, pos.z);
         data.setSlice(slice);
         int minY = slice.scanBottom(level.getMinY());
-        int topY = slice.scanTop(level.getMaxY());
+        // 跳过整段空气，保留最高非空区段上方一格，供洞穴模式识别露天列。
+        int airSection = chunk.getSectionYFromSectionIndex(chunk.getHighestFilledSectionIndex() + 1);
+        int topY = Math.min(slice.scanTop(level.getMaxY()), SectionPos.sectionToBlockCoord(airSection));
         int baseX = pos.getMinBlockX();
         int baseZ = pos.getMinBlockZ();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -50,35 +76,60 @@ public final class ChunkMapSampler {
                 for (int y = topY; y >= minY; y--) {
                     cursor.set(worldX, y, worldZ);
                     BlockState state = chunk.getBlockState(cursor);
-                    FluidState fluid = state.getFluidState();
-                    if (!column.visible(state) || (fluid.isEmpty()
-                            && state.getMapColor(level, cursor) == MapColor.NONE)) {
+                    if (!column.visible(state) || isIgnoredReplaceablePlant(state)) {
                         continue;
                     }
-                    surfaceY = y;
+                    FluidState fluid = state.getFluidState();
                     MapColor mapColor = state.getMapColor(level, cursor);
+                    MapTranslucency material = fluid.isEmpty() ? MapTranslucency.of(state) : null;
+                    if (fluid.isEmpty() && mapColor == MapColor.NONE && material == null) continue;
+                    surfaceY = y;
                     Holder<Biome> biome = level.getBiome(cursor);
                     String biomeId = biome.unwrapKey()
                             .map(key -> key.location().toString())
                             .orElseThrow(() -> new IllegalStateException("Unregistered map biome"));
-                    BlockState vanillaState = fluid.isEmpty()
-                            ? state : correctStateForFluidBlock(level, state, cursor);
-                    MapColor vanillaMapColor = vanillaState.getMapColor(level, cursor);
-                    int depth = fluid.isEmpty() ? 0 : countFluidDepth(chunk, cursor, y, level.getMinY());
-                    BlockState groundState = Blocks.AIR.defaultBlockState();
-                    MapColor groundMapColor = MapColor.NONE;
-                    if (!fluid.isEmpty()) {
-                        groundState = chunk.getBlockState(cursor);
-                        groundMapColor = groundState.getMapColor(level, cursor);
+                    if (material != null) {
+                        pixel = translucentPixel(chunk, level, cursor, minY, state, mapColor, biomeId);
+                    } else if (!fluid.isEmpty()) {
+                        MapColor vanillaColor = correctStateForFluidBlock(level, state, cursor).getMapColor(level, cursor);
+                        int depth = countFluidDepth(chunk, cursor, y, level.getMinY());
+                        BlockState ground = chunk.getBlockState(cursor);
+                        pixel = new ChunkMapData.PixelState(state, mapColor, vanillaColor,
+                                ground, ground.getMapColor(level, cursor), biomeId, depth);
+                    } else {
+                        pixel = new ChunkMapData.PixelState(state, mapColor, mapColor,
+                                Blocks.AIR.defaultBlockState(), MapColor.NONE, biomeId, 0);
                     }
-                    pixel = new ChunkMapData.PixelState(state, mapColor, vanillaMapColor,
-                            groundState, groundMapColor, biomeId, depth);
                     break;
                 }
                 data.setPixel(localX, localZ, pixel, surfaceY);
             }
         }
-        return data;
+        return data.refreshLighting(level);
+    }
+
+    /// 2D 色板只保留一层覆盖物和一层底色。玻璃下的空气不增厚，扫描不越过当前洞穴层。
+    static ChunkMapData.PixelState translucentPixel(BlockGetter chunk, BlockGetter level,
+            BlockPos.MutableBlockPos cursor, int minY, BlockState state, MapColor color, String biomeId) {
+        int depth = 1;
+        int top = cursor.getY();
+        int bottom = Math.max(minY, top - 24);
+        for (int y = top - 1; y >= bottom; y--) {
+            cursor.setY(y);
+            BlockState below = chunk.getBlockState(cursor);
+            if (below.isAir() || isIgnoredReplaceablePlant(below)) continue;
+            if (below.getBlock() == state.getBlock() && below.getFluidState().isEmpty()) {
+                depth++;
+                if (depth == MapTranslucency.MAX_DISTANCE) break;
+                continue;
+            }
+            MapColor ground = below.getMapColor(level, cursor);
+            if (ground == MapColor.NONE) continue;
+            return new ChunkMapData.PixelState(state, color, color == MapColor.NONE ? ground : color,
+                    below, ground, biomeId, depth);
+        }
+        return new ChunkMapData.PixelState(state, color, color, Blocks.AIR.defaultBlockState(),
+                MapColor.NONE, biomeId, depth);
     }
 
     /// 与原版 `MapItem.getCorrectStateForFluidBlock` 一致，选择流体的地图状态。
