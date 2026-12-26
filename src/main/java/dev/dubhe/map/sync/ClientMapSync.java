@@ -12,6 +12,8 @@ import dev.dubhe.map.network.ChunkDeltaPayload;
 import dev.dubhe.map.network.ChunkDigestPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.slf4j.Logger;
@@ -63,17 +65,34 @@ public final class ClientMapSync {
         }
         ClientStructures.shareNext();
         Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null) {
+            return;
+        }
+        reportLocalDigestFor(minecraft.level.dimension());
+    }
+
+    /// 请求指定维度的地图摘要同步，供世界地图跨维度查看时拉取队友探索的地形。
+    public static void reportLocalDigestFor(ResourceKey<Level> targetDimension) {
+        if (!AtlasSession.synchronizedMode() || targetDimension == null) {
+            return;
+        }
+        dev.dubhe.map.client.iso.ClientIsoSync.reportLocalDigestFor(targetDimension);
+        Minecraft minecraft = Minecraft.getInstance();
         ClientMapManager manager = AtlasClientMap.manager();
         if (manager == null || minecraft.player == null || minecraft.level == null) {
             return;
         }
-        String dimension = minecraft.level.dimension().location().toString();
+        String dimension = targetDimension.location().toString();
+        MapDimensionCache cache = manager.syncCache(dimension);
+        if (cache == null) {
+            return;
+        }
         Key key = new Key(minecraft.player.getUUID(), dimension);
         Session current = session;
         if (!current.working.add(key)) {
             return;
         }
-        MapDimensionCache.SyncSnapshot snapshot = manager.currentCache().snapshotForSync();
+        MapDimensionCache.SyncSnapshot snapshot = cache.snapshotForSync();
         current.worker.execute(() -> {
             try {
                 List<ChunkDigestPayload.Entry> entries = snapshot.readAll().stream()
@@ -220,10 +239,13 @@ public final class ClientMapSync {
             current.outgoing.poll();
             BUDGET.record(bytes);
         }
+        dev.dubhe.map.client.iso.ClientIsoSync.tick();
         ClientMapManager manager = AtlasClientMap.manager();
         if (manager == null) {
             return;
         }
+        Minecraft mc = Minecraft.getInstance();
+        String currentDim = mc.level == null ? "" : mc.level.dimension().location().toString();
         boolean changed = false;
         for (int i = 0; i < CHUNKS_PER_TICK; i++) {
             PendingWrite pending = current.writes.poll();
@@ -231,7 +253,15 @@ public final class ClientMapSync {
                 break;
             }
             MapDimensionCache cache = manager.syncCache(pending.dimension());
+            if (cache != null && !cache.prepare(pending.data().chunkX(), pending.data().chunkZ())) {
+                current.writes.add(pending);
+                continue;
+            }
             if (cache != null && merge(cache, pending.data())) {
+                if (pending.dimension().equals(currentDim) && mc.level != null) {
+                    manager.isoTiles().invalidateChunk(pending.data().chunkX(), pending.data().chunkZ(),
+                            mc.level.getMinY(), mc.level.getMaxY());
+                }
                 changed = true;
             }
         }
@@ -257,6 +287,7 @@ public final class ClientMapSync {
         previous.outgoing.clear();
         previous.writes.clear();
         BUDGET.reset();
+        dev.dubhe.map.client.iso.ClientIsoSync.clear();
     }
 
     private static int estimate(CustomPacketPayload packet) {

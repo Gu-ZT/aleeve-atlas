@@ -155,6 +155,33 @@ public final class WaypointStore {
         }
     }
 
+    /// 清除玩家附近（三维距离不超过 {@code radius} 格）的自身死亡路径点，返回清除数量。
+    public int removeNearbyDeathPoints(double playerX, double playerY, double playerZ, double radius) {
+        if (radius <= 0.0) {
+            return 0;
+        }
+        double radiusSq = radius * radius;
+        int removed = 0;
+        var iterator = this.waypoints.values().iterator();
+        while (iterator.hasNext()) {
+            Waypoint waypoint = iterator.next();
+            if (!waypoint.deathPoint() || !waypoint.sourcePlayer().isEmpty()) {
+                continue;
+            }
+            double dx = waypoint.pos().getX() + 0.5 - playerX;
+            double dy = waypoint.pos().getY() + 0.5 - playerY;
+            double dz = waypoint.pos().getZ() + 0.5 - playerZ;
+            if (dx * dx + dy * dy + dz * dz <= radiusSq) {
+                iterator.remove();
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            this.dirty = true;
+        }
+        return removed;
+    }
+
     /// 写入磁盘。
     public void flush() {
         if (!this.dirty) {

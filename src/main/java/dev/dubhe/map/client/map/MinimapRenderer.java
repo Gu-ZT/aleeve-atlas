@@ -1,8 +1,6 @@
 package dev.dubhe.map.client.map;
 
-import java.util.function.Function;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.client.renderer.RenderType;
+import com.mojang.math.Axis;
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.api.map.MinimapInfoLinesEvent;
 import dev.dubhe.map.client.profiling.AtlasProfiling;
@@ -22,44 +20,23 @@ import net.minecraft.util.Mth;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 import java.util.List;
 
 /// 小地图 HUD 渲染。
 ///
-/// 绘制分两步：先铺整张地图纹理（玩家恒在纹理中心），再叠加
-/// {@link AtlasRenderPipelines#MINIMAP_OVERLAY} 着色器层，由片元着色器解析式地
-/// 画出圆形遮罩、边框与水滴形玩家指示器。
+/// 地形和边框在同一个面板内绘制；其余覆层和标记共用边框内沿作为裁剪范围。
 @EventBusSubscriber(modid = AleeveAtlas.MOD_ID, value = Dist.CLIENT)
 public final class MinimapRenderer {
-    private static final ResourceLocation OVERLAY_TEXTURE =
-            AleeveAtlas.id("textures/gui/white.png");
-    private static final int BORDER_EXPANSION_PIXELS = 3;
     private static final int TEXT_COLOR = 0xFFFFFFFF;
-
-    private static void drawMap(GuiGraphics graphics, RenderType type, int size,
-            float u0, float u1, float v0, float v1, int color) {
-        var pose = graphics.pose().last().pose();
-        graphics.drawSpecial(buffers -> {
-            var vertices = buffers.getBuffer(type);
-            vertices.addVertex(pose, 0, 0, 0).setUv(u0, v0).setColor(color);
-            vertices.addVertex(pose, 0, size, 0).setUv(u0, v1).setColor(color);
-            vertices.addVertex(pose, size, size, 0).setUv(u1, v1).setColor(color);
-            vertices.addVertex(pose, size, 0, 0).setUv(u1, v0).setColor(color);
-        });
-    }
 
     private MinimapRenderer() {
     }
 
     @SubscribeEvent
-    public static void registerGuiLayers(RegisterGuiLayersEvent event) {
-        event.registerAboveAll(AleeveAtlas.id("minimap"), (graphics, partialTick) -> render(graphics));
-    }
-
-    private static void render(GuiGraphics graphics) {
+    public static void onRenderGui(RenderGuiEvent.Post event) {
         AtlasClientConfig config = AtlasClientConfigs.CONFIG;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null || minecraft.level == null) {
@@ -82,95 +59,68 @@ public final class MinimapRenderer {
         if (layout == null) {
             return;
         }
-        graphics.flush();
-        graphics.pose().pushPose();
+        GuiGraphics graphics = event.getGuiGraphics();
         int x = layout.x();
         int y = layout.y();
         int size = layout.size();
 
         boolean circular = config.minimap.shape == MinimapShape.CIRCLE;
         LocalPlayer player = minecraft.player;
+        boolean isometric = manager.is25DActive() && manager.isoTiles().minimapTexture().ready();
+        // 2.5D 模式下仅提供南向北单视角，强制锁定小地图北向；洞穴切回 2D 后恢复用户配置。
+        boolean effectiveLockNorth = isometric || config.minimap.lockNorth;
         // 北向锁定：地图固定北朝上、指示器随视角转；
         // 视角随动：地图绕中心旋转到玩家朝向、指示器固定朝上。
-        float rotationDegrees = mapRotationDegrees(player.getYRot(), config.minimap.lockNorth);
+        float rotationDegrees = mapRotationDegrees(player.getYRot(), effectiveLockNorth);
         float centerX = x + size / 2.0F;
         float centerY = y + size / 2.0F;
 
-        final Function<ResourceLocation, RenderType> mapPipeline = circular
-                ? AtlasRenderPipelines.MINIMAP_CIRCLE
-                : AtlasRenderPipelines.GUI_TEXTURED;
+        float brightness = lightBrightness(minecraft, config);
+        MinimapRenderState state = isometric
+                ? MinimapRenderState.createIso(manager.isoTiles().minimapTexture(), layout,
+                        config.minimap, circular, brightness)
+                : MinimapRenderState.create(texture, layout,
+                        config.minimap, circular, rotationDegrees, brightness);
+        state.draw(graphics);
 
-        // 方形形态旋转后四角会越出小地图边界，需用裁剪区限制。
-        // 裁剪必须在旋转前启用：enableScissor 按当前 pose 变换矩形，
-        // 旋转后传入的轴对齐矩形会被变换成负宽高或错位区域。
-        boolean scissored = !circular;
-        int clipInset = MinimapLayout.CLIP_INSET;
-        if (scissored) {
-            graphics.enableScissor(x + clipInset, y + clipInset, x + size - clipInset, y + size - clipInset);
+        // 裁剪必须在旋转前启用，确保方形覆层与屏幕上的边框对齐。
+        if (!circular) {
+            int inset = layout.clipInset();
+            graphics.enableScissor(x + inset, y + inset, x + size - inset, y + size - inset);
         }
         graphics.pose().pushPose();
         if (rotationDegrees != 0.0F) {
             graphics.pose().translate(centerX, centerY, 0.0F);
-            graphics.pose().mulPose(new org.joml.Quaternionf().rotationZ((float) Math.toRadians(rotationDegrees)));
+            graphics.pose().mulPose(Axis.ZP.rotationDegrees(rotationDegrees));
             graphics.pose().translate(-centerX, -centerY, 0.0F);
         }
 
-        // 方形按对角线尺寸绘制后由内缩 scissor 裁剪，圆形由 shader 按同一内缩半径裁剪。
-        int drawSize = circular ? size : MinimapLayout.squareDrawSize(size);
-        float drawX = centerX - drawSize / 2.0F;
-        float drawY = centerY - drawSize / 2.0F;
-        double uvSize = layout.coveredBlocks() * drawSize / size;
-        float uvStartX = (float) (texture.uvStartX(layout.centerWorldX(), 0) - uvSize / 2.0);
-        float uvStartZ = (float) (texture.uvStartZ(layout.centerWorldZ(), 0) - uvSize / 2.0);
-        float brightness = lightBrightness(minecraft, config);
-        int mapTint = circular ? encodeCircleTint(brightness, clipInset, size)
-                : brightnessColor(brightness);
-        graphics.pose().pushPose();
-        graphics.pose().translate(drawX, drawY, 0.0F);
-        drawMap(graphics, mapPipeline.apply(texture.textureId()), drawSize,
-                uvStartX / MapTexture.PIXELS, (float) ((uvStartX + uvSize) / MapTexture.PIXELS),
-                uvStartZ / MapTexture.PIXELS, (float) ((uvStartZ + uvSize) / MapTexture.PIXELS), mapTint);
-        graphics.pose().popPose();
-        TerritoryRenderer.renderOnMinimap(graphics, layout, circular);
-        ChunkOverlayRenderer.renderOnMinimap(graphics, config, layout, circular);
-        graphics.pose().popPose();
-        if (scissored) {
-            graphics.disableScissor();
+        if (!isometric) {
+            TerritoryRenderer.renderOnMinimap(graphics, layout, circular);
+            ChunkOverlayRenderer.renderOnMinimap(graphics, config, layout, circular);
         }
+        graphics.pose().popPose();
 
         // 标记位置随地图旋转，图标与文字在屏幕坐标中保持正向。
-        if (scissored) {
-            graphics.enableScissor(x + clipInset, y + clipInset,
-                    x + size - clipInset, y + size - clipInset);
-        }
         RadarRenderer.render(graphics, config, layout, minecraft, rotationDegrees);
         dev.dubhe.map.client.structure.StructureRenderer.minimap(graphics, layout, circular, rotationDegrees);
         WaypointRenderer.renderOnMinimap(graphics, layout, circular, rotationDegrees);
         PingRenderer.renderOnMinimap(graphics, layout, circular, rotationDegrees);
-        if (scissored) {
+        if (!circular) {
             graphics.disableScissor();
         }
 
-        int overlaySize = size + BORDER_EXPANSION_PIXELS * 2;
-        int overlayX = x - BORDER_EXPANSION_PIXELS;
-        int overlayY = y - BORDER_EXPANSION_PIXELS;
-        int tint = encodeOverlayTint(circular, size,
-                BORDER_EXPANSION_PIXELS);
-        graphics.blit(AtlasRenderPipelines.MINIMAP_OVERLAY, OVERLAY_TEXTURE,
-                overlayX, overlayY, 0.0F, 0.0F, overlaySize, overlaySize,
-                2, 2, 2, 2, tint);
-
-        PlayerIndicatorRenderer.draw(graphics, config.minimap.playerIndicator,
+        PlayerIndicatorRenderer.draw(graphics, config.map.playerIndicator,
                 x + size / 2d, y + size / 2d, player.getYRot(), rotationDegrees,
                 PlayerIndicatorRenderer.minimapScale(layout));
 
         CompassRenderer.renderOnMinimap(graphics, layout, rotationDegrees);
-        TerritoryRenderer.renderLabelsOnMinimap(graphics, layout, circular, rotationDegrees);
+        if (!isometric) {
+            TerritoryRenderer.renderLabelsOnMinimap(graphics, layout, circular, rotationDegrees);
+        }
         if (!MinimapLayout.focused(minecraft)) {
             drawInfo(graphics, config, minecraft, size, x, y);
         }
-        graphics.flush();
-        graphics.pose().popPose();
         // 记录渲染耗时，供性能验收读取。
         AtlasProfiling.recordMinimap(
                 System.nanoTime() - startedAt);
@@ -182,19 +132,6 @@ public final class MinimapRenderer {
         return lockNorth ? 0.0F : 180.0F - playerYaw;
     }
 
-    /// 圆形遮罩由顶点局部坐标定位，顶点色只传亮度和内缩比例。
-    private static int encodeCircleTint(float brightness, int clipInset,
-            int drawSize) {
-        int green = Math.round(brightness * 255.0F);
-        int blue = (int) Math.ceil(2.0F * clipInset / drawSize * 255.0F);
-        return 0xFFFF0000 | (green << 8) | blue;
-    }
-
-    private static int brightnessColor(float brightness) {
-        int channel = Math.round(brightness * 255.0F);
-        return 0xFF000000 | (channel << 16) | (channel << 8) | channel;
-    }
-
     private static float lightBrightness(Minecraft minecraft, AtlasClientConfig config) {
         if (!config.minimap.lightBrightness || minecraft.level == null
                 || minecraft.player == null) {
@@ -203,14 +140,6 @@ public final class MinimapRenderer {
         int light = minecraft.level.getMaxLocalRawBrightness(minecraft.player.blockPosition());
         float normalized = Mth.clamp(light / 15.0F, 0.0F, 1.0F);
         return 0.35F + 0.65F * normalized;
-    }
-
-    /// 边框使用 G 通道传递圆形开关，A 通道传递向外扩展的比例。
-    private static int encodeOverlayTint(boolean circular, int mapSize, int borderExpansion) {
-        int green = circular ? 255 : 0;
-        int alpha = Math.round(borderExpansion * 2.0F / mapSize * 255.0F);
-        int blue = (int) Math.ceil((MinimapLayout.CLIP_INSET + 1) * 2.0F / mapSize * 255.0F);
-        return (alpha << 24) | (green << 8) | blue;
     }
 
     /// 小地图是否贴屏幕底部：此时信息覆层改画在其上方。

@@ -24,14 +24,29 @@ public final class CaveMode {
                 : MapSlice.layered(Math.min(player.getY() + 4, ceiling), config.depth);
     }
 
+    /// 判断玩家是否位于「带顶棚维度（如下界）」的顶棚下方；不依赖洞穴模式配置开关。
+    public static boolean isUnderDimensionCeiling(Level level, BlockPos player) {
+        if (level == null || player == null || !level.dimensionType().hasCeiling()) {
+            return false;
+        }
+        if (player.getY() < level.getMinY() || player.getY() >= level.getMaxY()) {
+            return false;
+        }
+        return ceilingAbove(level, player) != Integer.MAX_VALUE;
+    }
+
     private static int ceilingAbove(Level level, BlockPos player) {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         int centerCeiling = Integer.MAX_VALUE;
+        int minTop = level.dimensionType().hasCeiling()
+                ? Math.min(level.getMaxY() - 1, level.getMinY() + level.dimensionType().logicalHeight())
+                : level.getMinY();
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int x = player.getX() + dx, z = player.getZ() + dz;
             var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
             if (chunk == null) return Integer.MAX_VALUE;
-            int top = Math.min(level.getMaxY() - 1, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15));
+            int top = Math.min(level.getMaxY() - 1,
+                    Math.max(minTop, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15)));
             boolean covered = false;
             for (int y = player.getY() + 1; y <= top; y++) {
                 cursor.set(x, y, z);
