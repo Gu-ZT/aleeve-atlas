@@ -56,7 +56,7 @@ public final class AtlasClientMap {
             ticksSinceFlush = 0;
             started = System.nanoTime();
             try {
-                manager.flush();
+                manager.flushAsync();
                 var imports = dev.dubhe.map.client.cartography.ClientCartography.currentStore();
                 if (imports != null && imports.pruneExplored(manager.currentCache()) > 0) {
                     WorldMapScreen.onMapDataChanged();

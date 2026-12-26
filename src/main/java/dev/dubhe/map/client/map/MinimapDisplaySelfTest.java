@@ -68,7 +68,7 @@ public final class MinimapDisplaySelfTest {
             case 175 -> AtlasClientConfigs.CONFIG.worldMap.compassPosition = CompassPosition.BOTTOM_RIGHT;
             case 180 -> {
                 screenshot(minecraft, "atlas-world-compass.png");
-                AtlasClientConfigs.CONFIG.worldMap.smoothZoom = false;
+                AtlasClientConfigs.CONFIG.map.smoothZoom = false;
                 zoomOut(minecraft, 12);
             }
             case 195 -> {
@@ -92,16 +92,15 @@ public final class MinimapDisplaySelfTest {
         previousMinimapScale = AtlasClientConfigs.CONFIG.minimap.scale;
         previousCompassSize = AtlasClientConfigs.CONFIG.worldMap.compassSize;
         previousCompassPosition = AtlasClientConfigs.CONFIG.worldMap.compassPosition;
-        previousSmoothZoom = AtlasClientConfigs.CONFIG.worldMap.smoothZoom;
-        previousMinimapGrid = AtlasClientConfigs.CONFIG.minimap.showChunkGrid;
-        previousWorldMapGrid = AtlasClientConfigs.CONFIG.worldMap.showChunkGrid;
-        AtlasClientConfigs.CONFIG.minimap.showChunkGrid = true;
-        AtlasClientConfigs.CONFIG.worldMap.showChunkGrid = true;
+        previousSmoothZoom = AtlasClientConfigs.CONFIG.map.smoothZoom;
+        previousMinimapGrid = AtlasClientConfigs.CONFIG.map.showChunkGrid;
+        previousWorldMapGrid = AtlasClientConfigs.CONFIG.map.showChunkGrid;
+        AtlasClientConfigs.CONFIG.map.showChunkGrid = true;
         AtlasClientConfigs.CONFIG.minimap.scale = 1.25;
         setRotation(player, 65.0F, 0.0F);
         AtlasClientConfigs.CONFIG.minimap.lockNorth = false;
         AtlasClientConfigs.CONFIG.minimap.shape = MinimapShape.CIRCLE;
-        AtlasClientConfigs.CONFIG.minimap.colorScheme = MapColorScheme.VANILLA;
+        AtlasClientConfigs.CONFIG.map.colorScheme = MapColorScheme.VANILLA;
         AtlasClientConfigs.CONFIG.minimap.zoom = MinimapLayout.DEFAULT_ZOOM;
         MinimapPingAPI.setWorldPingsEnabled(false);
         require(!MinimapPingAPI.isWorldPingsEnabled(), "World ping API disable");
@@ -142,9 +141,8 @@ public final class MinimapDisplaySelfTest {
         AtlasClientConfigs.CONFIG.minimap.scale = previousMinimapScale;
         AtlasClientConfigs.CONFIG.worldMap.compassSize = previousCompassSize;
         AtlasClientConfigs.CONFIG.worldMap.compassPosition = previousCompassPosition;
-        AtlasClientConfigs.CONFIG.worldMap.smoothZoom = previousSmoothZoom;
-        AtlasClientConfigs.CONFIG.minimap.showChunkGrid = previousMinimapGrid;
-        AtlasClientConfigs.CONFIG.worldMap.showChunkGrid = previousWorldMapGrid;
+        AtlasClientConfigs.CONFIG.map.smoothZoom = previousSmoothZoom;
+        AtlasClientConfigs.CONFIG.map.showChunkGrid = previousMinimapGrid;
         completed = true;
         LOGGER.info("Minimap display and world marker verification passed");
     }

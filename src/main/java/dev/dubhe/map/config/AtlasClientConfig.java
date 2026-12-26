@@ -19,6 +19,33 @@ public class AtlasClientConfig {
     public boolean structureNotifications = true;
 
     @CollapsibleObject
+    @Comment("Shared map settings for both the minimap and world map.")
+    public MapSettings map = new MapSettings();
+
+    public static class MapSettings {
+        @Comment("Enable 2.5D isometric rendering for both the minimap and world map. Caves automatically use 2D, and the minimap locks north while in 2.5D.")
+        public boolean enable25D = true;
+
+        @Comment("Smooth softens slopes. Sharp preserves block edges. Cinematic adds soft shadows, indirect light, translucent foliage and water reflections to Smooth on both 2.5D maps. Uses more CPU and memory.")
+        public IsoMapStyle isoMapStyle = IsoMapStyle.CINEMATIC;
+
+        @Comment("Map color scheme used by 2D minimap and world map views (including caves). 2.5D uses vanilla texture colors.")
+        public MapColorScheme colorScheme = MapColorScheme.VANILLA;
+
+        @Comment("Player indicator style on the minimap and world map. Changes apply immediately.")
+        public PlayerIndicatorType playerIndicator = PlayerIndicatorType.ANTIALIASED_DROPLET;
+
+        @Comment("Animate zoom changes on the minimap and world map. Disable to apply zoom immediately.")
+        public boolean smoothZoom = true;
+
+        @Comment("Show chunk boundaries on the minimap and world map.")
+        public boolean showChunkGrid = false;
+
+        @Comment("Highlight slime chunks on the minimap and world map.")
+        public boolean showSlimeChunks = false;
+    }
+
+    @CollapsibleObject
     @Comment("Minimap settings.")
     public Minimap minimap = new Minimap();
 
@@ -72,37 +99,32 @@ public class AtlasClientConfig {
         @Comment("Pause singleplayer while the world map is open. Multiplayer and open-to-LAN worlds keep running.")
         public boolean pauseGame = false;
 
-        @Comment("Animate world map zoom. Disable to apply each wheel step immediately without continued zooming.")
-        public boolean smoothZoom = true;
-
-        @Comment("Player indicator style on the world map. Changes apply immediately.")
-        public PlayerIndicatorType playerIndicator = PlayerIndicatorType.ANTIALIASED_DROPLET;
+        @Comment("Show a quick-access World Map button in the top-left corner of the player inventory.")
+        public boolean showInventoryButton = true;
 
         @Comment("Corner used by the world map compass.")
         public CompassPosition compassPosition = CompassPosition.BOTTOM_RIGHT;
 
         @Comment("World map compass size in GUI-scaled pixels (32 ~ 192).")
         public double compassSize = 48.0;
-
-        @Comment("Show chunk boundaries on the world map.")
-        public boolean showChunkGrid = false;
-
-        @Comment("Highlight slime chunks on the world map.")
-        public boolean showSlimeChunks = false;
     }
 
     public static class Minimap {
-        @Comment("Player indicator style on the minimap. Changes apply immediately.")
-        public PlayerIndicatorType playerIndicator = PlayerIndicatorType.ANTIALIASED_DROPLET;
-
         @Comment("Whether the minimap HUD is enabled.")
         public boolean enabled = true;
 
         @Comment("Minimap outline shape.")
         public MinimapShape shape = MinimapShape.CIRCLE;
 
-        @Comment("Map color scheme used by both the minimap and world map.")
-        public MapColorScheme colorScheme = MapColorScheme.VANILLA;
+        @Comment("Use a solid border, the vanilla advancements frame, or a fading map edge.")
+        public MinimapBorderStyle borderStyle = MinimapBorderStyle.VANILLA;
+
+        @Comment("Hex color for solid borders: #RGB, #RGBA, #RRGGBB or #RRGGBBAA. Alpha comes last.")
+        public String solidBorderColor = "#0f0f0f";
+
+        @Comment("Border or fade width in GUI pixels (0 ~ 32). Set to 0 to hide the border.")
+        @BoundedDiscrete(min = 0, max = MinimapBorderStyle.MAX_WIDTH)
+        public double borderWidth = MinimapBorderStyle.DEFAULT_WIDTH;
 
         @Comment("Minimap screen size multiplier (0.5 ~ 4.0).")
         @BoundedDiscrete(min = 0.5, max = 4.0)
@@ -113,9 +135,6 @@ public class AtlasClientConfig {
         @BoundedDiscrete(min = 1.0, max = 4.0)
         @Slider(step = 0.05)
         public double zoom = 1.5;
-
-        @Comment("Animate minimap view zoom changes from keys, configuration, and cave transitions.")
-        public boolean smoothZoom = true;
 
         @Comment("Minimap screen corner.")
         public MinimapPosition position = MinimapPosition.TOP_RIGHT;
@@ -140,12 +159,6 @@ public class AtlasClientConfig {
 
         @Comment("Show the current in-game time below the minimap.")
         public boolean showTime = false;
-
-        @Comment("Show chunk boundaries on the minimap.")
-        public boolean showChunkGrid = false;
-
-        @Comment("Highlight slime chunks on the minimap.")
-        public boolean showSlimeChunks = false;
 
         @Comment("Adjust minimap brightness with local light level.")
         public boolean lightBrightness = false;
@@ -216,6 +229,37 @@ public class AtlasClientConfig {
 
             @Comment("Miscellaneous entity dot color as a hex string.")
             public String miscColor = "#9B59B6";
+
+            @CollapsibleObject
+            @Comment("Per-category display overrides for players.")
+            public CategoryOverride players = new CategoryOverride();
+
+            @CollapsibleObject
+            @Comment("Per-category display overrides for hostile mobs.")
+            public CategoryOverride hostiles = new CategoryOverride();
+
+            @CollapsibleObject
+            @Comment("Per-category display overrides for friendly mobs.")
+            public CategoryOverride friendly = new CategoryOverride();
+
+            @CollapsibleObject
+            @Comment("Per-category display overrides for dropped items.")
+            public CategoryOverride items = new CategoryOverride();
+        }
+
+        public static class CategoryOverride {
+            @Comment("Display mode override for this entity category. INHERIT uses the general radar display mode.")
+            public RadarDisplayModeOverride displayMode = RadarDisplayModeOverride.INHERIT;
+
+            @Comment("Entity name display override for this category. INHERIT uses the general radar name display.")
+            public RadarNameDisplayOverride nameDisplay = RadarNameDisplayOverride.INHERIT;
+
+            @Comment("Radar dot shape override for this category. INHERIT uses the general radar dot shape.")
+            public RadarDotShapeOverride dotShape = RadarDotShapeOverride.INHERIT;
+
+            @Comment("Radar dot diameter override in GUI-scaled pixels (0 = inherit general setting, 2 ~ 12 = custom size).")
+            @BoundedDiscrete(min = 0, max = 12)
+            public int dotSize = 0;
         }
     }
 
@@ -226,8 +270,57 @@ public class AtlasClientConfig {
         @Comment("Receive policy for waypoints shared by teammates.")
         public WaypointReceivePolicy receivePolicy = WaypointReceivePolicy.MANUAL_ACCEPT;
 
-        @Comment("Keep historical death waypoints.")
-        public boolean keepDeathPoints = true;
+        @Comment("Automatically record a death waypoint when you die.")
+        public boolean enableDeathPoints = true;
+
+        @Comment("Create newly recorded death waypoints in a hidden (disabled) state.")
+        public boolean deathPointsHiddenByDefault = false;
+
+        @Comment("Keep previous death waypoints when dying again. Disable to keep only the latest death point.")
+        public boolean keepHistoricalDeathPoints = true;
+
+        @Comment("Automatically remove your own death waypoints when you come close to them.")
+        public boolean autoRemoveDeathPoints = false;
+
+        @Comment("Distance in blocks within which approaching a death waypoint removes it (1 ~ 64).")
+        @BoundedDiscrete(min = 1, max = 64)
+        public int autoRemoveDeathPointDistance = 8;
+
+        @CollapsibleObject
+        @Comment("Waypoint rendering settings for the 3D world overlay and maps.")
+        public Rendering rendering = new Rendering();
+
+        public static class Rendering {
+            @Comment("Render waypoints in the 3D world overlay.")
+            public boolean showInWorld = true;
+
+            @Comment("Render waypoint icons in the 3D world and on maps.")
+            public boolean showIcon = true;
+
+            @Comment("Waypoint label display mode: ALWAYS, LOOKING_AT (only when aimed at or hovered), or OFF.")
+            public WaypointLabelDisplay labelDisplay = WaypointLabelDisplay.ALWAYS;
+
+            @Comment("Show distance text when looking at a waypoint in the 3D world.")
+            public boolean showDistance = true;
+
+            @Comment("Hide in-world waypoints farther than this distance in blocks (0 = no global maximum).")
+            @BoundedDiscrete(min = 0, max = 10000)
+            public int maxRenderDistance = 0;
+
+            @Comment("Hide in-world waypoints closer than this distance in blocks (0 = never hide when close).")
+            @BoundedDiscrete(min = 0, max = 64)
+            public int minRenderDistance = 0;
+
+            @Comment("Waypoint icon and label scale multiplier (0.5 ~ 2.0).")
+            @BoundedDiscrete(min = 0.5, max = 2.0)
+            @Slider(step = 0.05)
+            public double scale = 1.0;
+
+            @Comment("In-world waypoint opacity (0.1 ~ 1.0).")
+            @BoundedDiscrete(min = 0.1, max = 1.0)
+            @Slider(step = 0.05)
+            public double opacity = 0.75;
+        }
     }
 
     public static class Territory {
