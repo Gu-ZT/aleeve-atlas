@@ -109,7 +109,7 @@ public final class ClientMapManager {
     private MapDimensionCache previousCaveCache;
     private String currentServerKey;
     private ResourceKey<Level> currentDimension;
-    private MapColorScheme colorScheme = MapColorScheme.VANILLA;
+    private MapColorScheme colorScheme = MapColorScheme.TERRAIN;
     private boolean textureRegistered;
     private boolean loggedFirstSample;
     private MapSlice displaySlice = MapSlice.SURFACE;
@@ -351,6 +351,7 @@ public final class ClientMapManager {
             if (!activeCache.prepare(chunkX, chunkZ)) continue;
             Optional<ChunkMapData> existing = activeCache.get(chunkX, chunkZ);
             boolean reuse = existing.isPresent() && existing.get().slice().equals(nextSlice)
+                    && !existing.get().needsGrassResample()
                     && existing.get().caveFocus() == focus
                     && !dirtyChunks.contains(chunkKey);
             if (reuse && !relight.contains(chunkKey)) {

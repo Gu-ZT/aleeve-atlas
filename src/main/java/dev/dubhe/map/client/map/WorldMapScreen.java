@@ -47,7 +47,6 @@ import dev.dubhe.map.waypoint.Waypoint;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
@@ -650,15 +649,16 @@ public final class WorldMapScreen extends Screen {
             graphics.pose().translate(-viewWidth / 2.0F, -viewHeight / 2.0F);
         }
 
+        int sky = IsoLighting.forView(Minecraft.getInstance(), this.viewedDimension, this.caveView);
         if (this.is25D()) {
-            this.drawIsoTerrain(graphics, viewWidth, viewHeight);
+            this.drawIsoTerrain(graphics, viewWidth, viewHeight, sky);
         } else {
             if (!this.caveView) dev.dubhe.map.client.cartography.ImportedMapRenderer.draw(graphics,
                     this.centerX, this.centerZ, this.pixelsPerChunk, viewWidth, viewHeight,
-                    this.viewedDimension.identifier().toString());
+                    this.viewedDimension.identifier().toString(), AtlasRenderPipelines.ISO_TERRAIN_GUI, 0xFF000000 | sky);
             if (this.canvas.ready()) {
-                this.canvas.drawLayers((texture, x, z, stride, alpha) ->
-                        this.drawFlatLayer(graphics, viewWidth, viewHeight, texture, x, z, stride, alpha));
+                this.canvas.drawLayers((texture, x, z, layout, alpha) ->
+                        this.drawFlatLayer(graphics, viewWidth, viewHeight, texture, x, z, layout, alpha, sky));
             }
         }
 
@@ -1154,7 +1154,8 @@ public final class WorldMapScreen extends Screen {
     }
 
     private void drawFlatLayer(GuiGraphicsExtractor graphics, int viewWidth, int viewHeight, Identifier texture,
-            int originX, int originZ, int stride, int alpha) {
+            int originX, int originZ, MapCanvas.Layout layout, int alpha, int sky) {
+        int stride = layout.stride();
         int canvasOriginPixelX = originX * ChunkMapData.SIZE;
         int canvasOriginPixelZ = originZ * ChunkMapData.SIZE;
         // 视口左上角对应的世界坐标：屏幕像素 / 每区块像素 = 世界方块偏移。
@@ -1164,8 +1165,8 @@ public final class WorldMapScreen extends Screen {
         // 画布在世界坐标中的覆盖范围，与视口求交，避免采样越界导致画面拉伸。
         double canvasLeft = canvasOriginPixelX;
         double canvasTop = canvasOriginPixelZ;
-        double canvasRight = canvasOriginPixelX + MapCanvas.PIXELS * stride;
-        double canvasBottom = canvasOriginPixelZ + MapCanvas.PIXELS * stride;
+        double canvasRight = canvasOriginPixelX + layout.width() * stride;
+        double canvasBottom = canvasOriginPixelZ + layout.height() * stride;
         double visibleLeft = Math.max(topLeftWorldX, canvasLeft);
         double visibleTop = Math.max(topLeftWorldZ, canvasTop);
         double visibleRight = Math.min(topLeftWorldX + (double) viewWidth / this.pixelsPerChunk,
@@ -1186,14 +1187,15 @@ public final class WorldMapScreen extends Screen {
             graphics.pose().pushMatrix();
             graphics.pose().translate((float) screenX, (float) screenY);
             graphics.pose().scale(this.pixelsPerChunk * stride, this.pixelsPerChunk * stride);
-            graphics.blit(GuiPipeline.TEXTURED, texture, 0, 0,
+            // 红通道 0 表示 2D，绿蓝通道携带天光，透明度仍用于画布切换。
+            graphics.blit(AtlasRenderPipelines.ISO_TERRAIN_GUI, texture, 0, 0,
                     u, v, pixelWidth, pixelHeight, pixelWidth, pixelHeight,
-                    MapCanvas.PIXELS, MapCanvas.PIXELS, (alpha << 24) | 0xFFFFFF);
+                    layout.width(), layout.height(), (alpha << 24) | sky);
             graphics.pose().popMatrix();
         }
     }
 
-    private void drawIsoTerrain(GuiGraphicsExtractor graphics, int viewWidth, int viewHeight) {
+    private void drawIsoTerrain(GuiGraphicsExtractor graphics, int viewWidth, int viewHeight, int sky) {
         ClientMapManager manager = AtlasClientMap.manager();
         Minecraft minecraft = Minecraft.getInstance();
         if (manager == null || minecraft.level == null) {
@@ -1228,10 +1230,6 @@ public final class WorldMapScreen extends Screen {
         int tileUnits = dev.dubhe.map.iso.IsoProjection.TILE_UNITS;
         int tilePixels = dev.dubhe.map.iso.IsoProjection.TILE_PIXELS;
         float scale = this.pixelsPerChunk / dev.dubhe.map.iso.IsoProjection.PIXELS_PER_UNIT;
-        int sky = this.caveView ? IsoLighting.cave(this.viewedDimension)
-                : this.isCurrentDimension() ? IsoLighting.current(minecraft)
-                : IsoLighting.remote(minecraft.level, Level.OVERWORLD.equals(this.viewedDimension));
-
         if (detailed) {
             isoTiles.reserveDetail((maxTU - minTU + 1) * (maxTV - minTV + 1));
             isoTiles.requestArea(minU, minV, maxU, maxV, this.isoCache, this.cache, level);

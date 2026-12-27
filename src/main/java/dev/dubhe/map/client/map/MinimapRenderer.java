@@ -74,22 +74,22 @@ public final class MinimapRenderer {
         float centerY = y + size / 2.0F;
 
         float brightness = lightBrightness(minecraft, config);
+        var dimension = minecraft.level.dimension();
+        int lighting = IsoLighting.forView(minecraft, dimension, manager.displaySlice().cave());
         if (isometric) {
             var tiles = manager.isoTiles();
-            int sky = IsoLighting.current(minecraft);
-            int cave = IsoLighting.cave(minecraft.level.dimension());
             float progress = tiles.transition();
             var previous = tiles.previousMinimap();
             if (previous != null && progress < 1) {
                 graphics.submitGuiElementRenderState(MinimapRenderState.createIso(graphics, previous, layout,
-                        config.minimap, circular, brightness, tiles.previousCave() ? cave : sky,
+                        config.minimap, circular, brightness, IsoLighting.forView(minecraft, dimension, tiles.previousCave()),
                         1 - progress * progress * progress));
             }
             graphics.submitGuiElementRenderState(MinimapRenderState.createIso(graphics, tiles.minimapTexture(), layout,
-                    config.minimap, circular, brightness, manager.displaySlice().cave() ? cave : sky, progress));
+                    config.minimap, circular, brightness, lighting, progress));
         } else {
             graphics.submitGuiElementRenderState(MinimapRenderState.create(graphics, texture, layout,
-                    config.minimap, circular, rotationDegrees, brightness));
+                    config.minimap, circular, rotationDegrees, brightness, lighting));
         }
 
         // 裁剪必须在旋转前启用，确保方形覆层与屏幕上的边框对齐。
@@ -164,7 +164,7 @@ public final class MinimapRenderer {
     }
 
     /// 当前配置下将绘制多少行信息。
-    private static int countInfoLines(AtlasClientConfig config, Minecraft minecraft) {
+    static int countInfoLines(AtlasClientConfig config, Minecraft minecraft) {
         int lines = 0;
         if (config.minimap.showCoords) {
             lines++;

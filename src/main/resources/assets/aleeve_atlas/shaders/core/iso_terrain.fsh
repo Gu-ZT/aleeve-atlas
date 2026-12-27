@@ -46,15 +46,7 @@ vec4 pageTexel(ivec2 pixel, int side) {
     float left = i < 4 ? a[i] : b[i-4];
     float right = i < 3 ? a[i+1] : b[i-3];
     float sun = mix(left, right, arc-float(i));
-    vec3 albedo = base.rgb / base.a;
-    float luma = dot(albedo,vec3(0.2126,0.7152,0.0722));
-    float power = b.w * (0.16 + 0.84*b.w);
-    albedo = mix(albedo,vec3(luma),ambient.w*(1.0-power));
-    vec3 color = albedo * (ambient.rgb + direct.rgb * sun);
-    color = mix(color, max(color, albedo * vec3(1.11,0.97,0.78)), power);
-    float halo = power * (0.09 + 0.18 * (direct.w > 1.0 ? 1.0 : ambient.w / 0.55)) + 0.075 * power * power;
-    float core = power * (0.10 + 0.24 * smoothstep(0.72, 1.0, power));
-    color += max(vec3(0.0), 1.0 - color) * (vec3(1.0,0.79,0.52)*halo + vec3(1.0,0.89,0.75)*core);
+    vec3 color = mapSurface(base.rgb / base.a, sun, b.w, ambient, direct);
     return vec4(color * base.a, base.a);
 }
 
@@ -72,7 +64,9 @@ vec4 pageLevel(int level, int side, float footprint) {
 
 void main() {
     float code = floor(layer.x*255.0+0.5);
-    if (code <= 128.0) {
+    if (code == 0.0) {
+        fragColor = flatTerrain(Sampler0, texCoord0, ambient, direct);
+    } else if (code <= 128.0) {
         fragColor = detailColor(code / 32.0);
     } else {
         int side = textureSize(Sampler0,0).y/3;

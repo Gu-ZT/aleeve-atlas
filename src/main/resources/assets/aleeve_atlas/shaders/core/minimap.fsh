@@ -58,10 +58,10 @@ void main() {
         discard;
     }
 
-    vec4 terrain = shapeStyle.z < 0 ? textureLod(Sampler0, terrainUv, 0.0)
+    vec4 terrain = shapeStyle.z < 0 ? flatTerrain(Sampler0, terrainUv, ambient, direct)
                                     : isoTerrain(Sampler0, terrainUv, ambient, direct, shadow);
     // 未凿开的岩层用暗色衬底隔开，狭窄通道不会淹没在游戏画面中。
-    if (direct.w > 1.0 && terrain.a == 0.0) {
+    if (shapeStyle.z >= 0 && direct.w > 1.0 && terrain.a == 0.0) {
         terrain = vec4(ambient.rgb * (0.125 + 0.065 * inset / metrics.x), 0.96);
     }
     terrain.rgb *= metrics.z;

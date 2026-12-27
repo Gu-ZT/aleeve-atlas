@@ -35,6 +35,11 @@ public final class ImportedMapRenderer {
     }
 
     public static void draw(GuiGraphicsExtractor graphics, double centerX, double centerZ, float zoom, int width, int height, String dimensionId) {
+        draw(graphics, centerX, centerZ, zoom, width, height, dimensionId, GuiPipeline.TEXTURED, -1);
+    }
+
+    public static void draw(GuiGraphicsExtractor graphics, double centerX, double centerZ, float zoom,
+            int width, int height, String dimensionId, GuiPipeline pipeline, int color) {
         var store = dimensionId == null ? ClientCartography.currentStore() : ClientCartography.store(dimensionId);
         if (store == null) return;
         var maps = store.intersecting((int) Math.floor(centerX - width / (2.0 * zoom)),
@@ -53,7 +58,7 @@ public final class ImportedMapRenderer {
             graphics.pose().translate((float) (width / 2.0 + (map.minX() - centerX) * zoom),
                     (float) (height / 2.0 + (map.minZ() - centerZ) * zoom));
             graphics.pose().scale(zoom * (1 << map.scale()), zoom * (1 << map.scale()));
-            graphics.blit(GuiPipeline.TEXTURED, texture, 0, 0, 0, 0, 128, 128, 128, 128);
+            graphics.blit(pipeline, texture, 0, 0, 0, 0, 128, 128, 128, 128, color);
             graphics.pose().popMatrix();
         }
     }

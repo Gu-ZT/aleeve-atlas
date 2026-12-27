@@ -12,6 +12,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.material.MapColor;
 import org.jspecify.annotations.Nullable;
 
@@ -37,6 +39,7 @@ public final class ChunkMapData {
     // 洞穴薄壳。低两位为地板下连续实心厚度，4..7 为天光，8 位以上为近地灯具色板索引。
     private int @Nullable [] caveProfile;
     private volatile int @Nullable [] vanillaColors;
+    private @Nullable ChunkMapData grassFallback;
     private long version;
     private MapSlice slice = MapSlice.SURFACE;
     private int caveFocus = Integer.MAX_VALUE;
@@ -45,6 +48,14 @@ public final class ChunkMapData {
     public void setSlice(MapSlice slice) { this.slice = slice; }
     public int caveFocus() { return this.caveFocus; }
     void setCaveFocus(int y) { this.caveFocus = y; }
+
+    public boolean needsGrassResample() {
+        return this.grassFallback != null;
+    }
+
+    ChunkMapData renderView() {
+        return this.grassFallback == null ? this : this.grassFallback;
+    }
 
     public ChunkMapData(int chunkX, int chunkZ) {
         this(chunkX, chunkZ, new ArrayList<>(), new int[PIXELS], new int[PIXELS], 0L);
@@ -85,6 +96,10 @@ public final class ChunkMapData {
 
     public PixelState stateAt(int localX, int localZ) {
         return this.palette.get(this.stateIndices[localZ * SIZE + localX]);
+    }
+
+    int paletteIndexAt(int index) {
+        return this.stateIndices[index];
     }
 
     /// 只有实际绘制 2D 原版配色时才生成，按色板项复用，避免每个像素都重新混色。
@@ -167,6 +182,7 @@ public final class ChunkMapData {
         copy.vanillaColors = this.vanillaColors;
         copy.blockLight = values;
         copy.caveProfile = profile;
+        if (this.needsGrassResample()) copy.prepareGrassFallback();
         return copy;
     }
 
@@ -275,7 +291,39 @@ public final class ChunkMapData {
             data.caveProfile = tag.getIntArray("cut").filter(a -> a.length == PIXELS
                     && Arrays.stream(a).allMatch(v -> (v >>> 8) < palette.size())).orElse(null);
         }
+        data.prepareGrassFallback();
         return data;
+    }
+
+    /// 早期快照把草丛顶端记成地表，且没有保存下方的方块。未重访时仅在绘图副本中
+    /// 按草方块估计颜色和高度。原始快照仍供存盘、队伍同步和交互使用。
+    private void prepareGrassFallback() {
+        List<PixelState> corrected = null;
+        for (int i = 0; i < this.palette.size(); i++) {
+            PixelState pixel = this.palette.get(i);
+            BlockState state = pixel.state();
+            if (!state.is(Blocks.SHORT_GRASS) && !state.is(Blocks.TALL_GRASS)
+                    && !state.is(Blocks.FERN) && !state.is(Blocks.LARGE_FERN)) continue;
+            if (corrected == null) corrected = new ArrayList<>(this.palette);
+            corrected.set(i, new PixelState(Blocks.GRASS_BLOCK.defaultBlockState(), MapColor.GRASS, MapColor.GRASS,
+                    Blocks.AIR.defaultBlockState(), MapColor.NONE, pixel.biomeId(), 0));
+        }
+        if (corrected == null) return;
+        int[] floor = null;
+        for (int i = 0; i < PIXELS; i++) {
+            int index = this.stateIndices[i];
+            PixelState pixel = this.palette.get(index);
+            if (pixel == corrected.get(index)) continue;
+            if (floor == null) floor = this.heights.clone();
+            boolean upper = pixel.state().getValueOrElse(BlockStateProperties.DOUBLE_BLOCK_HALF,
+                    DoubleBlockHalf.LOWER) == DoubleBlockHalf.UPPER;
+            floor[i] -= upper ? 2 : 1;
+        }
+        if (floor == null) return;
+        var view = new ChunkMapData(this.chunkX, this.chunkZ, corrected, this.stateIndices, floor, this.version);
+        view.slice = this.slice;
+        view.blockLight = this.blockLight;
+        this.grassFallback = view;
     }
 
     private static int[] checkedPixels(int[] values) {

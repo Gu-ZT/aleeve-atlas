@@ -10,6 +10,27 @@ const vec3 atlasLightColors[8] = vec3[8](
     vec3(0.86, 0.52, 1.00), vec3(0.86, 0.97, 1.00)
 );
 
+// 2D 和 2.5D 概览共用天光和方块光。夜间仅对未被灯光照亮的区域降饱和度。
+vec3 mapSurface(vec3 albedo, float sun, float level, vec4 ambient, vec4 direct) {
+    float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    float power = level * (0.16 + 0.84 * level);
+    albedo = mix(albedo, vec3(luma), ambient.w * (1.0 - power));
+    vec3 color = albedo * (ambient.rgb + direct.rgb * sun);
+    color = mix(color, max(color, albedo * vec3(1.11, 0.97, 0.78)), power);
+    float night = direct.w > 1.0 ? 1.0 : ambient.w / 0.55;
+    float halo = power * (0.09 + 0.18 * night) + 0.075 * power * power;
+    float core = power * (0.10 + 0.24 * smoothstep(0.72, 1.0, power));
+    return color + max(vec3(0.0), 1.0 - color) * (atlasLightColors[0] * halo + vec3(1.0, 0.89, 0.75) * core);
+}
+
+vec4 flatTerrain(sampler2D atlas, vec2 uv, vec4 ambient, vec4 direct) {
+    vec4 base = textureLod(atlas, uv, 0.0);
+    // ChunkColorizer 将 0..15 级光压入 A 的 255..135 区间，较小值仍是背景透明度。
+    if (base.a <= 128.0 / 255.0) return base;
+    float level = (1.0 - base.a) * (255.0 / 120.0);
+    return vec4(mapSurface(base.rgb, 1.0, level, ambient, direct), 1.0);
+}
+
 // 各层必须使用同一个整数坐标，避免混合相邻方块的遮挡值或越过层间分界。
 vec4 isoTerrainSample(sampler2D atlas, vec2 uv, vec4 ambient, vec4 direct, vec4 shadow, float footprint) {
     // 两张图都是纵向四倍采样；只在电影级上传额外两层。预览瓦片的第四层全零。
