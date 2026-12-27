@@ -2014,6 +2014,10 @@ public final class WorldMapScreen extends Screen {
         if (Minecraft.getInstance().options.keyPlayerList.matches(event)) {
             this.playerListKeyHeld = true;
         }
+        // 保留雷达按住状态，阻止 Tab、Shift+Tab 和系统连发进入原版焦点导航。
+        if (event.isCycleFocus() || event.shortcutKey() == '\t') {
+            return true;
+        }
         if (event.key() == InputConstants.KEY_ESCAPE && this.dimensionMenuOpen) {
             this.dimensionMenuOpen = false;
             return true;
@@ -2047,7 +2051,7 @@ public final class WorldMapScreen extends Screen {
         if (Minecraft.getInstance().options.keyPlayerList.matches(event)) {
             this.playerListKeyHeld = false;
         }
-        return super.keyReleased(event);
+        return event.isCycleFocus() || event.shortcutKey() == '\t' || super.keyReleased(event);
     }
 
     /// 世界地图会接收界面按键事件，不能依赖仅在游戏内更新的 KeyMapping 状态。

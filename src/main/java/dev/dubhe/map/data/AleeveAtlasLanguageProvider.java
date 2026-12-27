@@ -161,6 +161,10 @@ public class AleeveAtlasLanguageProvider extends LanguageProvider {
         add("aleeve_atlas.screen.waypoint_edit.edit_title", "Edit Waypoint");
         add("aleeve_atlas.screen.waypoint_edit.name", "Name");
         add("aleeve_atlas.screen.waypoint_edit.coordinates", "Coordinates (X / Y / Z)");
+        add("aleeve_atlas.screen.waypoint_edit.paste", "Paste");
+        add("aleeve_atlas.screen.waypoint_edit.paste.tip",
+                "Find X, Y and Z in the clipboard. Decimal coordinates use the block containing the position.");
+        add("aleeve_atlas.screen.waypoint_edit.paste_failed", "No valid X, Y and Z coordinates found in the clipboard");
         add("aleeve_atlas.screen.waypoint_edit.color", "Color");
         add("aleeve_atlas.screen.waypoint_edit.visible_distance", "Visible Distance");
         add("aleeve_atlas.screen.waypoint_edit.enabled", "Enabled");

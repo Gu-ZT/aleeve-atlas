@@ -8,7 +8,8 @@
     "ClientLevelMixin",
     "ClientChunkCacheMixin",
     "ClientPacketListenerMixin",
-    "GuiGraphicsExtractorAccessor"
+    "GuiGraphicsExtractorAccessor",
+    "GuiRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

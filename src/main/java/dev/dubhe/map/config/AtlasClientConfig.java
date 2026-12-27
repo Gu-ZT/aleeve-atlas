@@ -169,6 +169,9 @@ public class AtlasClientConfig {
         @Comment("Entity radar display mode.")
         public RadarDisplayMode displayMode = RadarDisplayMode.HYBRID;
 
+        @Comment("Use static 3D models or spawn eggs for mobs. Other entities use models and players use heads.")
+        public RadarIconStyle iconStyle = RadarIconStyle.MODEL;
+
         @Comment("Show entity names: OFF, ALWAYS, or while holding the player-list key (Tab by default).")
         public RadarNameDisplay nameDisplay = RadarNameDisplay.OFF;
 
@@ -225,8 +228,8 @@ public class AtlasClientConfig {
             @Comment("Dropped item dot color as a hex string.")
             public String itemColor = "#FF55FF";
 
-            @Comment("Show miscellaneous entities on the radar.")
-            public boolean showMisc = false;
+            @Comment("Show armor stands, boats, item frames and other entities as smaller dots or 3D models.")
+            public boolean showMisc = true;
 
             @Comment("Miscellaneous entity dot color as a hex string.")
             public String miscColor = "#9B59B6";
