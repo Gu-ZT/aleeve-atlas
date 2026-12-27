@@ -101,7 +101,14 @@ public final class RadarRenderer {
     public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
             Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
             float pixelsPerChunk, int viewWidth, int viewHeight, boolean isometric) {
-        double centerV = isometric ? dev.dubhe.map.iso.IsoProjection.v(64.0, centerZ) : centerZ;
+        renderOnWorldMap(graphics, config, minecraft, viewedDimension, centerX, centerZ,
+                pixelsPerChunk, viewWidth, viewHeight, isometric, 64.0);
+    }
+
+    public static void renderOnWorldMap(GuiGraphicsExtractor graphics, AtlasClientConfig config,
+            Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
+            float pixelsPerChunk, int viewWidth, int viewHeight, boolean isometric, double referenceY) {
+        double centerV = isometric ? dev.dubhe.map.iso.IsoProjection.v(referenceY, centerZ) : centerZ;
         renderMarkers(graphics, config, minecraft, viewedDimension, new MarkerProjection() {
             @Override
             public double[] project(Vec3 position) {

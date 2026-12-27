@@ -23,7 +23,7 @@ public class AtlasClientConfig {
     public MapSettings map = new MapSettings();
 
     public static class MapSettings {
-        @Comment("Enable 2.5D isometric rendering for both the minimap and world map. Caves automatically use 2D, and the minimap locks north while in 2.5D.")
+        @Comment("Keep the minimap and world map in 2.5D above and below ground. Caves show a cutaway of the selected layer. The minimap stays north-up.")
         public boolean enable25D = true;
 
         @Comment("Smooth softens slopes. Sharp preserves block edges. Cinematic adds soft shadows, indirect light, translucent foliage and water reflections to Smooth on both 2.5D maps. Uses more CPU and memory.")

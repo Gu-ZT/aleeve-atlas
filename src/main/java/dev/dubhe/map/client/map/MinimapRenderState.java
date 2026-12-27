@@ -60,7 +60,7 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRec
     /// 2.5D 模式小地图绘制状态：强制固定北向（旋转角为 0），复用同一套圆/方遮罩与边框管线。
     static MinimapRenderState createIso(GuiGraphicsExtractor graphics,
             dev.dubhe.map.client.iso.IsoMinimapTexture texture, MinimapLayout layout,
-            AtlasClientConfig.Minimap config, boolean circular, float brightness) {
+            AtlasClientConfig.Minimap config, boolean circular, float brightness, int sky, float opacity) {
         var textures = Minecraft.getInstance().getTextureManager();
         var map = textures.getTexture(texture.textureId());
         var frame = config.borderStyle == MinimapBorderStyle.VANILLA ? textures.getTexture(WINDOW) : map;
@@ -86,7 +86,7 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRec
                 ? ColorUtil.parseRgba(config.solidBorderColor, MinimapBorderStyle.DEFAULT_COLOR)
                 : MinimapBorderStyle.DEFAULT_COLOR;
         return new MinimapRenderState(setup, pose, scissor, scissor == null ? bounds : scissor.intersection(bounds),
-                layout, uv, brightness, circular, style, color, IsoLighting.current(Minecraft.getInstance()));
+                layout, uv, brightness, circular, style | (Math.round((1 - opacity) * 255) << 2), color, sky);
     }
 
     /// 将面板上的 [-1, 1] 坐标变换到地图纹理，保留玩家位置和缩放的小数部分。

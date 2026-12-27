@@ -52,7 +52,7 @@ vec4 pageTexel(ivec2 pixel, int side) {
     albedo = mix(albedo,vec3(luma),ambient.w*(1.0-power));
     vec3 color = albedo * (ambient.rgb + direct.rgb * sun);
     color = mix(color, max(color, albedo * vec3(1.11,0.97,0.78)), power);
-    float halo = power * (0.09 + 0.18 * ambient.w / 0.55) + 0.075 * power * power;
+    float halo = power * (0.09 + 0.18 * (direct.w > 1.0 ? 1.0 : ambient.w / 0.55)) + 0.075 * power * power;
     float core = power * (0.10 + 0.24 * smoothstep(0.72, 1.0, power));
     color += max(vec3(0.0), 1.0 - color) * (vec3(1.0,0.79,0.52)*halo + vec3(1.0,0.89,0.75)*core);
     return vec4(color * base.a, base.a);

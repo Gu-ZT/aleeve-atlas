@@ -368,7 +368,7 @@
   "aleeve_atlas.configuration.map.enable25_d": "启用 2.5D 渲染",
   "aleeve_atlas.configuration.map.iso_map_style": "2.5D 地图风格",
   "aleeve_atlas.configuration.map.iso_map_style.tooltip": "平滑突出整体坡向，锐利保留清晰的方块轮廓。电影级在平滑基础上增加柔和投影、间接光、树叶透光和水面倒影，需要更多 CPU 和内存。小地图和世界地图共用此设置。",
-  "aleeve_atlas.configuration.map.enable25_d.tooltip": "同时为小地图和世界地图启用从南向北的 2.5D 立体渲染。洞穴模式自动切回 2D，2.5D 模式下小地图强制锁定北向。",
+  "aleeve_atlas.configuration.map.enable25_d.tooltip": "小地图和世界地图在地表和地下均使用 2.5D 视角。进入洞穴时剖开顶棚，显示当前层的地形，小地图始终保持北朝上。",
   "aleeve_atlas.configuration.map.player_indicator": "玩家指示器",
   "aleeve_atlas.configuration.map.player_indicator.tooltip": "小地图和世界地图上的玩家自身指示器样式，修改后立即生效。",
   "aleeve_atlas.configuration.map.show_chunk_grid": "显示区块网格",

@@ -27,7 +27,7 @@ Build with `./gradlew build` (`gradlew.bat build` on Windows). Gradle resolves A
 
 ## Features
 
-* **2.5D Isometric Rendering**: Enabled by default for both the minimap and fullscreen world map using a fixed south-to-north oblique view (forcing north-lock on the minimap) and vanilla texture colors for visual consistency across resource packs; automatically falls back to 2D in caves, while 2D color schemes (`VANILLA` / `BIOME_SHADE`) remain configurable for 2D views. Inspired by [Diorama](docs/OPEN_SOURCE_SOFTWARE_NOTICE.md).
+* **2.5D Isometric Rendering**: By default, both maps keep the same north-up view and vanilla texture colors above and below ground. Caves and the Nether use a cutaway that reveals passages at your elevation. You can still switch to 2D and choose `VANILLA` or `BIOME_SHADE`. Inspired by [Diorama](docs/OPEN_SOURCE_SOFTWARE_NOTICE.md).
 * **Customizable Minimap**: Toggle between round or square frames, rotating or north-locked views, and custom zoom levels. Displays coordinates, biome, light level, and in-game time underneath.
 * **Fullscreen World Map**: Pan and zoom smoothly, manage waypoints directly on the canvas, and access client settings straight from the map UI.
 * **Player Indicator**: Choose an antialiased droplet or the vanilla player icon independently for each map, both with a black outline. Both default to the droplet. The minimap indicator scales with its panel; the world map indicator stays at a fixed screen size. The vanilla style supports resource packs.

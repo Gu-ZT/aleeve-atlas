@@ -16,7 +16,7 @@ layout(location = 0) out vec2 terrainUv;
 layout(location = 1) out vec2 point;
 layout(location = 2) flat out vec4 borderColor;
 layout(location = 3) flat out ivec3 shapeStyle;
-layout(location = 4) flat out vec3 metrics;
+layout(location = 4) flat out vec4 metrics;
 layout(location = 5) flat out vec4 ambient;
 layout(location = 6) flat out vec4 direct;
 layout(location = 7) flat out vec4 shadow;
@@ -26,7 +26,7 @@ void main() {
     terrainUv = UV0;
     point = vec2(UV1) * 0.5;
     borderColor = Color;
-    shapeStyle = ivec3(UV2.x & 1, UV2.x >> 1, UV2.y);
+    shapeStyle = ivec3(UV2.x & 1, (UV2.x >> 1) & 3, UV2.y);
     isoSky(max(UV2.y, 0), ambient, direct, shadow);
-    metrics = vec3(abs(point.x) - 0.5, UV3);
+    metrics = vec4(abs(point.x) - 0.5, UV3, 1.0 - float(UV2.x >> 3) / 255.0);
 }

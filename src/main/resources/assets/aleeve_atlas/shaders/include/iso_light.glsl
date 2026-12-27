@@ -58,7 +58,13 @@ vec4 isoTerrainSample(sampler2D atlas, vec2 uv, vec4 ambient, vec4 direct, vec4 
         bent = float(arc.a >> 4);
     }
     vec3 illumination = ambient.rgb * (1.0 - ao) + direct.rgb * (visible * facing);
-    if (material == 1 || material == 2) {
+    bool cave = direct.w > 1.0;
+    if (cave && (material == 1 || material == 2)) {
+        float open = float(data & 63) / 63.0;
+        // 保留低亮度下的地形轮廓，墙边的半球遮蔽和反弹色仍来自烘焙射线。
+        illumination = sqrt(ambient.rgb * ambient.rgb * (0.55 + 0.45 * open) + extra.rgb * 0.28);
+        illumination *= 1.0 - 0.8 * ao;
+    } else if (material == 1 || material == 2) {
         illumination = isoDiffuse(ambient, direct, visible, facing, ao, material, data, bent, extra.rgb);
     }
     float emission = special ? light.a : 0.0;
@@ -77,18 +83,28 @@ vec4 isoTerrainSample(sampler2D atlas, vec2 uv, vec4 ambient, vec4 direct, vec4 
     float level = max(float(face & 15) / 15.0, emission);
     float power = level * (0.16 + 0.84 * level);
     vec3 albedo = mix(base.rgb, vec3(luma), ambient.w * (1.0 - power));
-    if (material == 1 || material == 2) {
+    if (!cave && (material == 1 || material == 2)) {
         albedo = mix(albedo, vec3(luma), 0.16 * (1.0 - visible * facing) * (1.0 - power));
     }
     vec3 color = albedo * illumination;
     if (material == 3) {
-        color = isoWater(color, extra.rgb, bent / 15.0, ambient, direct, visible);
+        if (cave) {
+            // 没有岩壁命中时保留水体底色，不能反射不存在的蓝天。
+            color = mix(color, sqrt(extra.rgb) * ambient.rgb, 0.30 * (1.0 - bent / 15.0));
+        } else {
+            color = isoWater(color, extra.rgb, bent / 15.0, ambient, direct, visible);
+        }
     }
     if (level > 0.0) {
         // 在颜色追踪的末端平滑过渡到中性余光，避免冷色灯外围出现橙色轮廓。
         vec3 tint = mix(vec3(0.87, 0.84, 0.77), atlasLightColors[(face >> 4) & 7],
                         smoothstep(0.33, 0.61, level));
-        float night = ambient.w / 0.55;
+        float night = cave ? 1.0 : ambient.w / 0.55;
+        if (cave) {
+            // 熔岩湖的发光面保留橙色，冷光源的余晖不染成火把色。
+            if (((face >> 4) & 7) == 0) tint *= vec3(1.0, 0.84, 0.66);
+            power = mix(power, level, 0.30);
+        }
         // 暖光取代部分冷天光。高亮区用滤色柔和地趋近白点，避免满级光叠加过曝。
         vec3 reflected = albedo * (0.42 + 0.69 * tint);
         color = mix(color, max(color, reflected), power * (0.70 + 0.30 * night));
