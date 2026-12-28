@@ -41,6 +41,7 @@ public final class WaypointEditScreen extends Screen {
     private EditBox coordinateXBox;
     private EditBox coordinateYBox;
     private EditBox coordinateZBox;
+    private Button pasteButton;
     private EditBox colorBox;
     private EditBox distanceBox;
     private Checkbox enabledBox;
@@ -103,13 +104,20 @@ public final class WaypointEditScreen extends Screen {
         this.nameBox.setMaxLength(64);
         this.nameBox.setValue(name);
 
-        int coordinateWidth = 92;
+        int coordinateWidth = 76;
+        int stride = coordinateWidth + 6;
         this.coordinateXBox = this.coordinateBox(left, coordinateWidth,
                 this.coordinateXValue != null ? this.coordinateXValue : Integer.toString(this.initialPos.getX()), "X");
-        this.coordinateYBox = this.coordinateBox(left + 104, coordinateWidth,
+        this.coordinateYBox = this.coordinateBox(left + stride, coordinateWidth,
                 this.coordinateYValue != null ? this.coordinateYValue : Integer.toString(this.initialPos.getY()), "Y");
-        this.coordinateZBox = this.coordinateBox(left + 208, coordinateWidth,
+        this.coordinateZBox = this.coordinateBox(left + 2 * stride, coordinateWidth,
                 this.coordinateZValue != null ? this.coordinateZValue : Integer.toString(this.initialPos.getZ()), "Z");
+        this.pasteButton = addRenderableWidget(Button.builder(
+                        Component.translatable("aleeve_atlas.screen.waypoint_edit.paste"),
+                        button -> this.pasteCoordinates(this.minecraft.keyboardHandler.getClipboard()))
+                .bounds(left + 3 * stride, 0, FORM_WIDTH - 3 * stride, 20)
+                .tooltip(Tooltip.create(Component.translatable("aleeve_atlas.screen.waypoint_edit.paste.tip")))
+                .build());
 
         this.colorBox = addRenderableWidget(new EditBox(font, left, 0, 140, 20,
                 Component.translatable("aleeve_atlas.screen.waypoint_edit.color")));
@@ -184,9 +192,20 @@ public final class WaypointEditScreen extends Screen {
     private EditBox coordinateBox(int x, int width, String value, String label) {
         EditBox box = addRenderableWidget(new EditBox(font, x, 0, width, 20,
                 Component.literal(label)));
-        box.setMaxLength(10);
+        box.setMaxLength(11);
         box.setValue(value);
         return box;
+    }
+
+    private void pasteCoordinates(String text) {
+        BlockPos pos = WaypointCoordinates.find(text);
+        if (pos == null) {
+            this.errorMessage = Component.translatable("aleeve_atlas.screen.waypoint_edit.paste_failed");
+            return;
+        }
+        this.coordinateXBox.setValue(Integer.toString(pos.getX()));
+        this.coordinateYBox.setValue(Integer.toString(pos.getY()));
+        this.coordinateZBox.setValue(Integer.toString(pos.getZ()));
     }
 
     /// 按滚动位置布局内容，视口外的控件不参与渲染和点击。
@@ -200,6 +219,7 @@ public final class WaypointEditScreen extends Screen {
         this.setPosition(this.coordinateXBox, this.formTop + 60, contentBottom);
         this.setPosition(this.coordinateYBox, this.formTop + 60, contentBottom);
         this.setPosition(this.coordinateZBox, this.formTop + 60, contentBottom);
+        this.setPosition(this.pasteButton, this.formTop + 60, contentBottom);
         this.setPosition(this.colorBox, this.formTop + 94, contentBottom);
         for (int i = 0; i < this.paletteButtons.size(); i++) {
             Button button = this.paletteButtons.get(i);

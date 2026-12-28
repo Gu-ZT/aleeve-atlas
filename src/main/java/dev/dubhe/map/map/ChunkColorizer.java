@@ -33,29 +33,54 @@ public final class ChunkColorizer {
             ConcurrentHashMap<String, Optional<Holder<Biome>>> entries) {
     }
 
-    private ChunkColorizer() {
+    @FunctionalInterface
+    public interface Neighbors {
+        @Nullable ChunkMapData get(int chunkX, int chunkZ);
+    }
+
+    private final int[] colors = new int[ChunkMapData.PIXELS];
+    private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+    private TerrainShading terrain;
+
+    /// 每个绘制任务独占一个实例。返回的纹理像素复用到下一次调用，远景只计算实际会读取的样点。
+    /// 地形本身不透明，用 A = 255 - 8 × 方块光保存亮度，缩小时可与 RGB 一同取平均。
+    /// 透明列、网格和洞穴背景的 A 不超过 128，保留普通透明度。解码见 flatTerrain。
+    public int[] render(ChunkMapData data, MapColorScheme scheme, Level level, Neighbors neighbors, int step) {
+        data = data.renderView();
+        if (scheme == MapColorScheme.TERRAIN) {
+            if (this.terrain == null) this.terrain = new TerrainShading();
+            this.terrain.prepare(data, level, neighbors);
+        }
+        int[] shadows = lighting(data, scheme);
+        for (int z = step / 2; z < ChunkMapData.SIZE; z += step) {
+            for (int x = step / 2; x < ChunkMapData.SIZE; x += step) {
+                int i = z * ChunkMapData.SIZE + x;
+                int color = scheme == MapColorScheme.TERRAIN
+                        ? this.terrain.colorAt(data, x, z)
+                        : surfaceColor(data, x, z, scheme, level, this.cursor, shadows == null ? 0 : shadows[i]);
+                int light = Math.max(data.blockLightAt(x, z), data.stateAt(x, z).state().getLightEmission());
+                this.colors[i] = color == MapPalette.TRANSPARENT ? color : ARGB.color(255 - 8 * light, color);
+            }
+        }
+        return this.colors;
     }
 
     /// 计算区块阴影；原版配色无需阴影数组。
     public static int[] lighting(ChunkMapData data, MapColorScheme scheme) {
         return scheme == MapColorScheme.BIOME_SHADE
-                ? BiomeShadePalette.computeLighting(data.heights()) : null;
+                ? BiomeShadePalette.computeLighting(data.renderView().heights()) : null;
     }
 
     /// 解析一个像素；阴影值仅在群系配色方案下使用。
     public static int colorAt(ChunkMapData data, int localX, int localZ,
             MapColorScheme scheme, Level level, BlockPos.MutableBlockPos cursor, int shadow) {
-        int color = surfaceColor(data, localX, localZ, scheme, level, cursor, shadow);
-        int light = data.blockLightAt(localX, localZ);
-        if (light == 0 || color == MapPalette.TRANSPARENT) return color;
-        // 2D 纹理没有动态天光。用柔和的暖色滤色保留亮面细节，洞穴中稍强。
-        float t = light / 15.0F;
-        float glow = t * t * (data.slice().cave() ? 0.58F : 0.40F);
-        int r = (color >> 16) & 255;
-        int g = (color >> 8) & 255;
-        int b = color & 255;
-        return (color & 0xFF000000) | (Math.round(r + (255 - r) * glow) << 16)
-                | (Math.round(g + (255 - g) * glow * 0.75F) << 8) | Math.round(b + (255 - b) * glow * 0.41F);
+        data = data.renderView();
+        if (scheme == MapColorScheme.TERRAIN) {
+            TerrainShading terrain = new TerrainShading();
+            terrain.prepare(data, level, (x, z) -> null);
+            return terrain.colorAt(data, localX, localZ);
+        }
+        return surfaceColor(data, localX, localZ, scheme, level, cursor, shadow);
     }
 
     private static int surfaceColor(ChunkMapData data, int localX, int localZ,
@@ -117,7 +142,7 @@ public final class ChunkColorizer {
         return colors;
     }
 
-    private static @Nullable MapTranslucency materialOf(ChunkMapData.PixelState pixel) {
+    static @Nullable MapTranslucency materialOf(ChunkMapData.PixelState pixel) {
         return pixel.layerDepth() > 0 && pixel.state().getFluidState().isEmpty()
                 ? MapTranslucency.of(pixel.state()) : null;
     }
@@ -138,7 +163,7 @@ public final class ChunkColorizer {
         return ARGB.lerp(material.opacity(pixel.layerDepth()), ground, color);
     }
 
-    private static Holder<Biome> resolveBiome(Level level, String biomeId) {
+    static Holder<Biome> resolveBiome(Level level, String biomeId) {
         if (level == null || biomeId == null || biomeId.isEmpty()) {
             return null;
         }
@@ -159,7 +184,7 @@ public final class ChunkColorizer {
         }).orElse(null);
     }
 
-    private static int caveShade(ChunkMapData data, ChunkMapData.PixelState pixel, int height, int color) {
+    static int caveShade(ChunkMapData data, ChunkMapData.PixelState pixel, int height, int color) {
         MapSlice slice = data.slice();
         if (!slice.cave() || slice.fullCave() || !AtlasClientConfigs.CONFIG.caves.depthShading
                 || pixel.state().getLightEmission() > 0) return color;

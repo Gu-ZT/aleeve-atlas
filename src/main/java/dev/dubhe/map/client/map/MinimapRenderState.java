@@ -23,16 +23,9 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2f pose, ScreenRect
         boolean circular, int style, int borderColor, int sky) implements GuiElementRenderState {
     private static final ResourceLocation WINDOW = ResourceLocation.withDefaultNamespace("textures/gui/advancements/window.png");
 
-    MinimapRenderState(TextureSetup textureSetup, Matrix3x2f pose, ScreenRectangle scissorArea,
-            ScreenRectangle bounds, MinimapLayout layout, Matrix3x2fc terrainUv, float brightness,
-            boolean circular, int style, int borderColor) {
-        this(textureSetup, pose, scissorArea, bounds, layout, terrainUv, brightness, circular, style, borderColor,
-                IsoLighting.FLAT_MAP);
-    }
-
     static MinimapRenderState create(GuiGraphics graphics, MapTexture texture,
             MinimapLayout layout, AtlasClientConfig.Minimap config, boolean circular,
-            float rotationDegrees, float brightness) {
+            float rotationDegrees, float brightness, int sky) {
         var textures = Minecraft.getInstance().getTextureManager();
         var map = textures.getTexture(texture.textureId());
         // 双采样器管线要求两个槽位都有绑定；非原版风格不必加载进度窗口。
@@ -52,14 +45,15 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2f pose, ScreenRect
         int color = config.borderStyle == MinimapBorderStyle.SOLID
                 ? ColorUtil.parseRgba(config.solidBorderColor, MinimapBorderStyle.DEFAULT_COLOR)
                 : MinimapBorderStyle.DEFAULT_COLOR;
+        // 天光占 15 位，取反后以负数标识 2D 纹理，保留全部昼夜和洞穴参数。
         return new MinimapRenderState(setup, pose, scissor, scissor == null ? bounds : scissor.intersection(bounds),
-                layout, uv, brightness, circular, style, color);
+                layout, uv, brightness, circular, style, color, ~sky);
     }
 
     /// 2.5D 模式小地图绘制状态：强制固定北向（旋转角为 0），复用同一套圆/方遮罩与边框管线。
     static MinimapRenderState createIso(GuiGraphics graphics,
             dev.dubhe.map.client.iso.IsoMinimapTexture texture, MinimapLayout layout,
-            AtlasClientConfig.Minimap config, boolean circular, float brightness) {
+            AtlasClientConfig.Minimap config, boolean circular, float brightness, int sky, float opacity) {
         var textures = Minecraft.getInstance().getTextureManager();
         var map = textures.getTexture(texture.textureId());
         var frame = config.borderStyle == MinimapBorderStyle.VANILLA ? textures.getTexture(WINDOW) : map;
@@ -84,7 +78,7 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2f pose, ScreenRect
                 ? ColorUtil.parseRgba(config.solidBorderColor, MinimapBorderStyle.DEFAULT_COLOR)
                 : MinimapBorderStyle.DEFAULT_COLOR;
         return new MinimapRenderState(setup, pose, scissor, scissor == null ? bounds : scissor.intersection(bounds),
-                layout, uv, brightness, circular, style, color, IsoLighting.current(Minecraft.getInstance()));
+                layout, uv, brightness, circular, style | (Math.round((1 - opacity) * 255) << 2), color, sky);
     }
 
     /// 将面板上的 [-1, 1] 坐标变换到地图纹理，保留玩家位置和缩放的小数部分。
@@ -113,8 +107,10 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2f pose, ScreenRect
         Vector2f uv = terrainUv.transformPosition(dx, dy, new Vector2f());
         int x = dx < 0 ? layout.x() : layout.x() + size;
         int y = dy < 0 ? layout.y() : layout.y() + size;
-        int brightnessByte = Math.round(Math.clamp(brightness, 0.0F, 1.0F) * 255.0F);
-        int packedFlags = (style << 1) | (circular ? 1 : 0) | (brightnessByte << 3);
+        int styleBits = style & 3;
+        int brightness6 = Math.round(Math.clamp(brightness, 0.0F, 1.0F) * 63.0F);
+        int fade6 = Math.round(((style >>> 2) & 255) * 63.0F / 255.0F);
+        int packedFlags = (circular ? 1 : 0) | (styleBits << 1) | (brightness6 << 3) | (fade6 << 9);
         float packedBorder = (float) Math.clamp((layout.borderWidth() * 4.0 + 0.5) / 127.0, 0.0, 1.0);
         vertices.addVertexWith2DPose(pose, x, y, depth)
                 .setColor(borderColor).setUv(uv.x, uv.y)

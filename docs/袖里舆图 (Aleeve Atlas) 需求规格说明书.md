@@ -347,7 +347,7 @@ public interface TerritoryGroup {
 | `minimap.shape` | enum | `CIRCLE` | 小地图边框形状：`CIRCLE`（圆形）/ `SQUARE`（方形） |
 | `minimap.scale` | float | `1.0` | 小地图整体 UI 尺寸缩放倍率（`0.5 ~ 4.0`，底层实现使用 `double`） |
 | `minimap.position` | enum | `TOP_RIGHT` | 屏幕四角位置预设（配合自定义偏移） |
-| `minimap.lockNorth` | bool | `false` | 是否锁定北向（`false` 则随视角旋转） |
+| `minimap.lockNorth` | bool | `true` | 2D 小地图默认北朝上，设为 `false` 则随视角旋转。2.5D 始终北朝上 |
 | `minimap.showCoords` / `showBiome` / `showLight` / `showTime` | bool | `true/true/false/false` | 小地图底部居中显示的坐标、群系、光照、时间开关 |
 | `world_map.compass_position` | enum | `BOTTOM_RIGHT` | 世界地图四角星罗盘位置：`TOP_LEFT` / `TOP_RIGHT` / `BOTTOM_LEFT` / `BOTTOM_RIGHT` |
 | `world_map.compass_size` | float | `48.0` | 世界地图罗盘大小（`32 ~ 192` GUI 像素） |

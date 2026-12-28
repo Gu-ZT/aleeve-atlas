@@ -91,7 +91,8 @@ void main() {
     int base = 1 + 3 * (pixel.y * 64 + pixel.x);
     int flags = words[base];
     if (flags == 0) return;
-    ivec2 cell = ivec2(pixel.x + 40, flags >> 4);
+    bool cave = flags < 0;
+    ivec2 cell = ivec2(pixel.x + 40, (flags & 0x7fffffff) >> 4);
     int kind = flags & 3;
     bool top = (flags & 4) != 0;
     float y = intBitsToFloat(words[base + 1]) + (top ? 0.003 : 0.0);
@@ -99,7 +100,7 @@ void main() {
     Hit hit;
     uint arc0 = 0u;
     uint arc1 = 0u;
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < (cave ? 0 : 11); i++) {
         vec3 d = vec3(SUN[i], 0.0);
         float a = traceRay(cell, y, sz, d, 40.0, true, hit);
         float b = traceRay(cell, y, sz, vec3(d.xy, -0.13), 40.0, true, hit);

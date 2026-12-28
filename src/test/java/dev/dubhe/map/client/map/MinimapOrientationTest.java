@@ -1,11 +1,21 @@
 package dev.dubhe.map.client.map;
 
+import dev.dubhe.map.config.AtlasClientConfig;
 import org.joml.Vector2f;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 /// 小地图旋转方向与固定北向模式测试。
 class MinimapOrientationTest {
+    @Test
+    void flatMapDefaultsToNorthUpAndStillAllowsRotation() {
+        var config = new AtlasClientConfig();
+        config.map.enable25D = false;
+        Assertions.assertEquals(0.0F, MinimapRenderer.mapRotationDegrees(38, config.minimap.lockNorth));
+        config.minimap.lockNorth = false;
+        Assertions.assertEquals(142.0F, MinimapRenderer.mapRotationDegrees(38, config.minimap.lockNorth));
+    }
+
     @Test
     void stationaryFrameSamplesTerrainUnderRotatingMarkers() {
         var layout = new MinimapLayout(13, 27, 129, 1.25, -2.75, 1.625, 10);
