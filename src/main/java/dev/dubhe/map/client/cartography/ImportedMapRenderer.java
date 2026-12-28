@@ -4,16 +4,18 @@ import dev.dubhe.map.client.map.AtlasGui;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.dubhe.map.AleeveAtlas;
 import dev.dubhe.map.cartography.MapSnapshot;
+import dev.dubhe.map.client.map.AtlasRenderPipelines;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import dev.dubhe.map.client.map.AtlasRenderPipelines;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.material.MapColor;
 
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
-import net.minecraft.world.level.material.MapColor;
+import java.util.function.Function;
 
 /// 大比例导入地图超出高清画布时，仍显示完整轮廓；高清画布随后覆盖此底层。
 public final class ImportedMapRenderer {
@@ -25,6 +27,11 @@ public final class ImportedMapRenderer {
     }
 
     public static void draw(GuiGraphics graphics, double centerX, double centerZ, float zoom, int width, int height, String dimensionId) {
+        draw(graphics, centerX, centerZ, zoom, width, height, dimensionId, AtlasRenderPipelines.GUI_TEXTURED, -1);
+    }
+
+    public static void draw(GuiGraphics graphics, double centerX, double centerZ, float zoom,
+            int width, int height, String dimensionId, Function<ResourceLocation, RenderType> pipeline, int color) {
         var store = dimensionId == null ? ClientCartography.currentStore() : ClientCartography.store(dimensionId);
         if (store == null) return;
         var maps = store.intersecting((int) Math.floor(centerX - width / (2.0 * zoom)),
@@ -43,7 +50,7 @@ public final class ImportedMapRenderer {
             graphics.pose().translate((float) (width / 2.0 + (map.minX() - centerX) * zoom),
                     (float) (height / 2.0 + (map.minZ() - centerZ) * zoom), 0.0F);
             graphics.pose().scale(zoom * (1 << map.scale()), zoom * (1 << map.scale()), 1.0F);
-            AtlasGui.blit(graphics, AtlasRenderPipelines.GUI_TEXTURED, texture, 0, 0, 0, 0, 128, 128, 128, 128);
+            AtlasGui.blit(graphics, pipeline, texture, 0, 0, 0, 0, 128, 128, 128, 128, 128, 128, color);
             graphics.pose().popPose();
         }
     }

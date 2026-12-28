@@ -3,6 +3,7 @@ package dev.dubhe.map.iso;
 import dev.dubhe.map.config.IsoMapStyle;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
+import dev.dubhe.map.map.MapSlice;
 import dev.dubhe.map.map.MapTranslucency;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -77,36 +78,52 @@ public final class IsoTileBaker {
         int maxY();
 
         @Nullable Registry<Biome> biomes();
+
+        default boolean cave() { return false; }
+        default boolean shadeDepth() { return false; }
     }
 
     /// 组合 3D 壳层缓存与 2D 回退缓存的查找器。
     public static ChunkLookup lookup(@Nullable IsoDimensionCache isoCache,
             @Nullable MapDimensionCache flatCache, @Nullable Level level) {
+        return lookup(isoCache, flatCache, level, MapSlice.SURFACE, false);
+    }
+
+    public static ChunkLookup lookup(@Nullable IsoDimensionCache isoCache,
+            @Nullable MapDimensionCache flatCache, @Nullable Level level, MapSlice slice, boolean shadeDepth) {
         int minY = level != null ? level.getMinBuildHeight() : -64;
         int maxY = level != null ? level.getMaxBuildHeight() : 320;
+        boolean layered = slice.cave() && !slice.fullCave();
+        int base = slice.topY() & ~15;
         Registry<Biome> biomes = level != null
                 ? level.registryAccess().registry(Registries.BIOME).orElse(null)
                 : null;
         return new ChunkLookup() {
             @Override
             public @Nullable IsoChunkShell isoChunk(int chunkX, int chunkZ) {
-                return isoCache == null ? null : isoCache.forBake(chunkX, chunkZ).orElse(null);
+                return slice.cave() || isoCache == null ? null : isoCache.forBake(chunkX, chunkZ).orElse(null);
             }
 
             @Override
             public @Nullable ChunkMapData flatChunk(int chunkX, int chunkZ) {
-                return flatCache == null ? null : flatCache.forBake(chunkX, chunkZ).orElse(null);
+                if (flatCache == null) return null;
+                var data = flatCache.forBake(chunkX, chunkZ).orElse(null);
+                return data != null && data.slice().sameLayer(slice) ? data : null;
             }
 
             @Override
             public int minY() {
-                return minY;
+                // 按整个缓存层取上下界。相邻列可能来自不同精确截面或旧深度设置。
+                return layered ? Math.max(minY, base - 64) : minY;
             }
 
             @Override
             public int maxY() {
-                return maxY;
+                return layered ? Math.min(maxY, base + 16) : maxY;
             }
+
+            @Override public boolean cave() { return slice.cave(); }
+            @Override public boolean shadeDepth() { return shadeDepth; }
 
             @Override
             public @Nullable Registry<Biome> biomes() {
@@ -120,6 +137,7 @@ public final class IsoTileBaker {
     private final ChunkLookup lookup;
     private final IsoBlockLooks looks;
     private final boolean smooth;
+    final boolean cave;
     private final @Nullable IsoCinematicLighting cinematic;
     private final @Nullable IsoLightScene scene;
     private final int dirtId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.DIRT.defaultBlockState());
@@ -178,6 +196,7 @@ public final class IsoTileBaker {
         this.lookup = lookup;
         this.looks = looks;
         this.smooth = style != IsoMapStyle.SHARP;
+        this.cave = lookup.cave();
         this.minY = lookup.minY();
         this.maxY = lookup.maxY();
 
@@ -253,7 +272,7 @@ public final class IsoTileBaker {
         int traceTopY = Math.min(this.maxY - 1, highestY + 1);
         int planes = this.cinematic == null ? IsoTileImage.BASE_PLANES : IsoTileImage.CINEMATIC_PLANES;
         int[] pixels = new int[PLANE_SIZE * planes];
-        short[] surfaceY = new short[IsoProjection.SURFACE_SIZE * IsoProjection.SURFACE_SIZE];
+        short[] surfaceY = new short[this.cave ? PLANE_SIZE : IsoProjection.SURFACE_SIZE * IsoProjection.SURFACE_SIZE];
         int[] surfaceZ = new int[surfaceY.length];
         Arrays.fill(surfaceY, IsoTileImage.NO_SURFACE);
         float[] depths = new float[PLANE_SIZE];
@@ -262,21 +281,25 @@ public final class IsoTileBaker {
         Arrays.fill(depths, Float.NaN);
 
         boolean anyHit = false;
+        int[] passage = this.cave ? new int[HEIGHT] : null;
         for (int x = 0; x < WIDTH; x++) {
             int bx = originX + x;
+            if (passage != null) this.protectPassages(bx, originV, passage);
             this.lastShadeY = Integer.MIN_VALUE;
             this.lastLightY = Float.NaN;
             for (int py = 0; py < HEIGHT; py++) {
                 int top = rayTops[(x >> 4) * HEIGHT + py];
                 if (top < this.minY) continue;
                 double v = originV + (py + 0.5) / ppu;
-                this.traceRay(bx, v, traceTopY, Math.min(traceTopY, top + 1));
+                int first = Math.min(traceTopY, top + 1);
+                if (passage != null) first = Math.min(first, passage[py]);
+                this.traceRay(bx, v, traceTopY, first);
                 if (!this.outHit) {
                     continue;
                 }
                 anyHit = true;
                 int idx = py * WIDTH + x;
-                int light = this.lightAt(bx, x);
+                int light = this.cave ? this.caveLight(bx, v) : this.lightAt(bx, x);
                 int marker = this.outSurfaceEdge;
                 if ((light >>> 24) != 0) marker |= SPECIAL_LIGHT;
                 else light |= this.outOcclusion << 24;
@@ -292,8 +315,8 @@ public final class IsoTileBaker {
                 depths[idx] = this.outDepth;
                 thicknesses[idx] = this.outThickness;
                 soil[idx] = this.outSoil;
-                if (py % ppu == ppu / 2) {
-                    int sIdx = py / ppu * IsoProjection.SURFACE_SIZE + x;
+                if (this.cave || py % ppu == ppu / 2) {
+                    int sIdx = this.cave ? idx : py / ppu * IsoProjection.SURFACE_SIZE + x;
                     surfaceY[sIdx] = (short) Math.clamp(this.outSurfaceY, Short.MIN_VALUE + 1, Short.MAX_VALUE);
                     // 补绘的北岸侧面仅用于显示，仍拾取主射线真正命中的液面。
                     surfaceZ[sIdx] = this.outSurfaceZ + (this.outExtraBankRow ? 1 : 0);
@@ -307,6 +330,37 @@ public final class IsoTileBaker {
         applyOutlines(pixels, depths, thicknesses, soil);
         if (this.scene != null) this.scene.pack(this, this.looks);
         return new IsoTileImage(this.tileU, this.tileV, pixels, surfaceY, surfaceZ, false);
+    }
+
+    /// 把当前可通行层的顶面投到纵向子像素。只在这些行剖掉前景高台，邻行照常显示侧面和落差。
+    /// 顶面与主射线使用相同的半像素中心和真实液位，跨瓦片、负坐标和一格宽的通道都不需要屏幕补线。
+    private void protectPassages(int x, int originV, int[] passage) {
+        Arrays.fill(passage, Integer.MAX_VALUE);
+        for (int cz = this.firstChunkZ; cz < this.firstChunkZ + this.chunkRows; cz++) {
+            CachedChunk c = this.chunk(x >> 4, cz);
+            if (c == null) continue;
+            ChunkMapData data = c.flat;
+            int focus = data.caveFocus();
+            if (focus == Integer.MAX_VALUE && !data.slice().fullCave()) focus = data.slice().topY() - 3;
+            if (focus == Integer.MAX_VALUE) continue;
+            for (int lz = 0; lz < 16; lz++) {
+                int y = data.heightAt(x & 15, lz);
+                if (y < focus - 2 || y > focus) continue;
+                var state = data.stateAt(x & 15, lz).state();
+                if (state.isAir()) continue;
+                int id = Block.BLOCK_STATE_REGISTRY.getId(state);
+                byte kind = this.looks.kind(id);
+                if (kind != IsoBlockLooks.SOLID && !IsoBlockLooks.isFluid(kind)) continue;
+                double face = y + (double) this.looks.topHeight(id);
+                double first = (IsoProjection.v(face, cz * 16 + lz) - originV) * IsoProjection.PIXELS_PER_UNIT - 0.5;
+                int end = Math.min(HEIGHT, (int) Math.ceil(first + IsoProjection.SIN * IsoProjection.PIXELS_PER_UNIT));
+                for (int py = Math.max(0, (int) Math.ceil(first)); py < end; py++) {
+                    if (passage[py] == Integer.MAX_VALUE || Math.abs(y + 1 - focus) < Math.abs(passage[py] + 1 - focus)) {
+                        passage[py] = y;
+                    }
+                }
+            }
+        }
     }
 
     private void traceRay(int bx, double v, int startY, int firstY) {
@@ -453,7 +507,7 @@ public final class IsoTileBaker {
                         this.outTint = this.looks.lightTint(stateId);
                     }
                     this.trackEmitter(stateId);
-                    if (this.outEmission > 0 && !this.outHit) {
+                    if ((this.outEmission > 0 || this.cave && alpha > 0) && !this.outHit) {
                         this.recordSurface(by, layerZ, (float) (ry - t * sin), hitTop, t);
                     }
                     this.shadeLayer(albedo, 0.85F, waterDist, bx, layerZ);
@@ -584,6 +638,45 @@ public final class IsoTileBaker {
         return this.albedo;
     }
 
+    /// 次级射线看到的是受光的岩壁。亮度取实际方块光，色相来自灯具。用一个字节区分同材质的不同照明。
+    int reflectedLight(int id, int x, int z) {
+        if (!this.cave) return 0;
+        ChunkMapData data = this.chunk(x >> 4, z >> 4).flat;
+        int lx = x & 15, lz = z & 15;
+        int light = Math.max(this.looks.emission(id), data.blockLightAt(lx, lz));
+        if (light == 0) return 0;
+        int tint = this.looks.lightTint(id);
+        var lamp = data.caveLamp(lx, lz);
+        if (!lamp.isAir()) {
+            int source = Block.BLOCK_STATE_REGISTRY.getId(lamp);
+            this.looks.ensure(source);
+            tint = this.looks.lightTint(source);
+        }
+        return (tint << 4) | light;
+    }
+
+    private static final int[] REFLECTED_TINT = {
+            0xFF8642, 0xFF4830, 0xFFDD43, 0x72FF59, 0x47EBFF, 0x407FFF, 0xBE62FF, 0xDFF8FF
+    };
+
+    float[] reflectedColor(int id, int x, int z, boolean top, int light) {
+        float[] base = this.blockAlbedo(id, x, z, top);
+        if (light == 0) return base;
+        int tint = REFLECTED_TINT[light >> 4];
+        float power = (light & 15) / 15.0F;
+        power *= power;
+        for (int i = 0; i < 3; i++) {
+            float illumination = SRGB_TO_LINEAR[tint >> (16 - 8 * i) & 255];
+            base[i] = Math.min(1, base[i] + (0.18F + 0.82F * base[i]) * illumination * power);
+        }
+        return base;
+    }
+
+    boolean reflects(int id) {
+        byte kind = this.looks.kind(id);
+        return kind == IsoBlockLooks.SOLID || (this.cave && kind == IsoBlockLooks.LAVA);
+    }
+
     /// 朝向镜头的北岸至少显示一行侧面。用当前采样点到岸顶的投影距离判断上一行是否已命中岸壁，
     /// 不依赖瓦片内上一行的内容。仅当实际落差小于一行且整段被跳过时补绘。
     private int sampleBank(int x, int y, int z, float height, double localZ) {
@@ -647,7 +740,7 @@ public final class IsoTileBaker {
             // 电影级由半球采样单独遮蔽环境光，避免把天光遮蔽重复乘到直射光和反弹光上。
             if (this.cinematic == null && this.scene == null) sky = this.skyVisibility(bx, oy, oz);
         }
-        float height = 1.0F + HEIGHT_SHADE * Math.clamp((by - 64) / 64.0F, -1.0F, 1.0F);
+        float height = this.cave ? 1.0F : 1.0F + HEIGHT_SHADE * Math.clamp((by - 64) / 64.0F, -1.0F, 1.0F);
         float local = hitTop ? occlusion : occlusion * SIDE_DARKEN;
         if (this.smooth && this.looks.tint(id) == IsoBlockLooks.TINT_GRASS) {
             local = this.grassRelief(bx, by + 1, bz, id, local);
@@ -704,6 +797,17 @@ public final class IsoTileBaker {
     private int incidentTint(int x, int y, int z, int light) {
         if (light < 7) return 0;
         while (true) {
+            if (this.cave) {
+                CachedChunk c = this.chunk(x >> 4, z >> 4);
+                if (c != null) {
+                    var lamp = c.flat.caveLamp(x & 15, z & 15);
+                    if (!lamp.isAir() && lamp.getLightEmission() >= light) {
+                        int source = Block.BLOCK_STATE_REGISTRY.getId(lamp);
+                        this.looks.ensure(source);
+                        return this.looks.lightTint(source);
+                    }
+                }
+            }
             int id = this.stateIdAt(x, y, z);
             if (id >= 0 && id != this.looks.airId) {
                 this.looks.ensure(id);
@@ -721,6 +825,68 @@ public final class IsoTileBaker {
             else return 0;
             light = next;
         }
+    }
+
+    /// 切面没有直射阳光。洞口与室内按世界天光渐亮，深层地板保留最低可读亮度。
+    private int caveLight(int x, double v) {
+        int z = this.outSurfaceZ;
+        ChunkMapData data = this.chunk(x >> 4, z >> 4).flat;
+        int lx = x & 15;
+        int lz = z & 15;
+        int y = data.heightAt(lx, lz);
+        int light = data.blockLightAt(lx, lz);
+        int tint = this.outTint;
+        var lamp = data.caveLamp(lx, lz);
+        if (this.outTop && lamp.getLightEmission() > this.outEmission) {
+            int id = Block.BLOCK_STATE_REGISTRY.getId(lamp);
+            this.looks.ensure(id);
+            this.outEmission = lamp.getLightEmission();
+            tint = this.looks.lightTint(id);
+        }
+        if (tint == 0 && light >= 7) tint = this.incidentTint(x, y + 1, z, light);
+        float shade = 1.0F + 0.52F * data.caveSky(lx, lz) / 15.0F;
+        if (data.slice().fullCave() && data.caveFocus() != Integer.MAX_VALUE) {
+            // 完整洞穴允许多层重叠。弱化远离行走面的高台和熔岩，避免把别层的亮斑看成脚边的路。
+            float distance = Math.abs(y + 1 - data.caveFocus());
+            float fade = Math.clamp((distance - 4) / 16, 0, 1);
+            fade *= fade * (3 - 2 * fade);
+            shade *= 1 - 0.68F * fade;
+            light = Math.round(light * (1 - 0.58F * fade));
+            this.outEmission = Math.round(this.outEmission * (1 - 0.58F * fade));
+        } else if (this.lookup.shadeDepth() && !data.slice().fullCave() && this.outEmission == 0) {
+            float depth = Math.clamp((data.slice().topY() - y - 3) / (float) data.slice().depth(), 0, 1);
+            shade *= 1.0F - 0.62F * depth * (1.0F - light / 15.0F);
+        }
+        if (this.outTop && this.outEmission == 0) {
+            // 截掉的岩壁仍在地板边缘留下接触阴影。窄道中间保持明亮，靠右下侧较深。
+            double local = IsoProjection.zAt(v, this.outHitY) - z;
+            boolean north = this.cutEdge(x, y, z - 1);
+            boolean south = this.cutEdge(x, y, z + 1);
+            if (north && local < TOP_PIXEL_WIDTH) shade *= 0.57F;
+            if (south && local > 1 - TOP_PIXEL_WIDTH) shade *= 0.80F;
+            int west = this.cutEdge(x - 1, y, z) ? 13 : 0;
+            int east = this.cutEdge(x + 1, y, z) ? 10 : 0;
+            if (west + east > 0) {
+                int edges = (west > 0 ? 1 : 0) | (east > 0 ? 2 : 0);
+                this.outSurfaceEdge = (9 << 3) | edges;
+                this.outOcclusion = (Math.max(west, this.outOcclusion >> 4) << 4)
+                        | Math.max(east, this.outOcclusion & 15);
+            }
+        } else if (!this.outTop) {
+            int drop = Math.max(0, y - this.outSurfaceY);
+            shade *= 0.68F / (1 + 0.68F * drop);
+            light = Math.max(0, light - 2 - drop * 3);
+        }
+        this.outR *= shade;
+        this.outG *= shade;
+        this.outB *= shade;
+        return (this.outEmission * 17 << 24) | ((light | (tint << 4) | (this.outTop ? 128 : 0)) << 16);
+    }
+
+    private boolean cutEdge(int x, int y, int z) {
+        CachedChunk c = this.chunk(x >> 4, z >> 4);
+        return c == null || c.flat.stateAt(x & 15, z & 15).state().isAir()
+                || Math.abs(c.flat.heightAt(x & 15, z & 15) - y) > 4;
     }
 
     /// 东西方向各记录一个遮挡仰角。太阳沿 X 轴运行，时间变化只需比较角度，无需重烘焙。
@@ -849,14 +1015,16 @@ public final class IsoTileBaker {
         int lx = x & 15;
         int lz = z & 15;
         int top = c.shell != null ? c.maxY : c.flat.heightAt(lx, lz);
-        int floor = c.shell != null ? c.shell.floorY() : top - 24;
+        int floor = c.shell != null ? c.shell.floorY() : top - (this.cave ? 3 : 24);
         floor = Math.max(this.minY, floor);
         for (int y = Math.min(this.maxY - 1, top); y >= floor; y--) {
             int id = c.shell != null ? c.shell.stateIdAt(lx, y, lz, this.looks.airId)
                     : this.flatStateIdAt(c.flat, lx, y, lz);
             if (id == this.looks.airId) continue;
             byte kind = this.looks.kind(id);
-            if (kind == IsoBlockLooks.SOLID) return y + this.looks.topHeight(id);
+            if (kind == IsoBlockLooks.SOLID || (this.cave && kind == IsoBlockLooks.LAVA)) {
+                return y + this.looks.topHeight(id);
+            }
             if (kind == IsoBlockLooks.TRANSLUCENT && this.looks.lightTint(id) != 0) {
                 if (this.sunFilters[row] == null) this.sunFilters[row] = new int[WIDTH + 2 * SHADOW_REACH];
                 this.sunFilters[row][column] = (y << 3) | this.looks.lightTint(id);
@@ -987,6 +1155,11 @@ public final class IsoTileBaker {
         if (pixel.state().isAir()) {
             return this.looks.airId;
         }
+        if (this.cave && y < h) {
+            // 剖面最多保留三格真实支撑，薄桥下方留空。水底与玻璃底材只参与本层透射。
+            int thickness = Math.max(flat.caveThickness(lx, lz), Math.min(3, pixel.layerDepth()));
+            if (h - y > thickness || y < flat.slice().scanBottom(this.minY)) return this.looks.airId;
+        }
         if (pixel.layerDepth() > 0 && y <= h - pixel.layerDepth()) {
             if (pixel.groundState().isAir() && pixel.fluidDepth() > 0) {
                 return Block.BLOCK_STATE_REGISTRY.getId(Blocks.STONE.defaultBlockState());
@@ -1058,14 +1231,9 @@ public final class IsoTileBaker {
             result = new CachedChunk(shell, null, shell.maxY());
         } else {
             ChunkMapData flat = this.lookup.flatChunk(cx, cz);
-            if (flat != null && !flat.isEmpty()) {
-                int maxH = this.minY;
-                for (int h : flat.heights()) {
-                    if (h > maxH) {
-                        maxH = h;
-                    }
-                }
-                result = new CachedChunk(null, flat, maxH);
+            if (flat != null) {
+                var range = flat.visibleHeights();
+                if (!range.empty()) result = new CachedChunk(null, flat, range.top());
             }
         }
         this.chunkCache[index] = result == null ? MISSING : result;

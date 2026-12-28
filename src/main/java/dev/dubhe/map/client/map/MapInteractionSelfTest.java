@@ -5,6 +5,7 @@ import dev.dubhe.map.client.waypoint.ClientWaypoints;
 import dev.dubhe.map.client.waypoint.WaypointEditScreen;
 import dev.dubhe.map.config.AtlasClientConfigs;
 import dev.dubhe.map.config.MapColorScheme;
+import dev.dubhe.map.map.ChunkColorizer;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
 import dev.dubhe.map.ping.ClientPings;
@@ -278,8 +279,10 @@ public final class MapInteractionSelfTest {
         int actual = canvas.pixelAt(x, z);
         ChunkMapData data = cache.get(Math.floorDiv(worldX, ChunkMapData.SIZE),
                 Math.floorDiv(worldZ, ChunkMapData.SIZE)).orElseThrow();
-        int expected = data.colorAt(Math.floorMod(worldX, ChunkMapData.SIZE),
-                Math.floorMod(worldZ, ChunkMapData.SIZE));
+        // 草色需要解析当前世界的群系注册表，离线 colorAt 会使用默认色。
+        int expected = ChunkColorizer.colorAt(data, Math.floorMod(worldX, ChunkMapData.SIZE),
+                Math.floorMod(worldZ, ChunkMapData.SIZE), MapColorScheme.VANILLA,
+                Minecraft.getInstance().level, new net.minecraft.core.BlockPos.MutableBlockPos(), 0);
         require(actual == expected, "Canvas pixel mismatch at " + worldX + "," + worldZ
                 + ": actual=" + Integer.toHexString(actual)
                 + " expected=" + Integer.toHexString(expected));

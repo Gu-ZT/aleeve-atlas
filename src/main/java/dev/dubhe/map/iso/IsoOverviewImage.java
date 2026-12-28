@@ -2,6 +2,7 @@ package dev.dubhe.map.iso;
 
 import dev.dubhe.map.map.MapDimensionCache;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.concurrent.CancellationException;
@@ -13,11 +14,11 @@ public final class IsoOverviewImage {
     }
 
     public static LongOpenHashSet occupied(int minU, int minV, int maxU, int maxV,
-            IsoDimensionCache.SyncSnapshot iso, MapDimensionCache.SyncSnapshot flat,
+            IsoDimensionCache.@Nullable SyncSnapshot iso, MapDimensionCache.SyncSnapshot flat,
             int minY, int maxY, BooleanSupplier cancelled) throws IOException {
         var result = new LongOpenHashSet();
         var surface = flat.index();
-        var shells = iso.index();
+        var shells = iso == null ? null : iso.index();
         int minZ = ((int) Math.floor(IsoProjection.zAt(minV * 64.0, minY)) >> 4) - 1;
         int maxZ = ((int) Math.floor(IsoProjection.zAt((maxV + 1) * 64.0, maxY)) >> 4) + 2;
         // 一次只展开一个磁盘区域，避免远景持有整张地图的所有体素。
@@ -26,19 +27,17 @@ public final class IsoOverviewImage {
                 if (cancelled.getAsBoolean()) throw new CancellationException();
                 int x = rx * 32;
                 int z = rz * 32;
-                for (var shell : shells.readBounds(x, z, x + 32, z + 32)) {
-                    if (!shell.isEmpty()) include(result, shell.chunkX(), shell.chunkZ(),
-                            shell.floorY() & ~15, shell.maxY(), minU, minV, maxU, maxV);
+                if (shells != null) {
+                    for (var shell : shells.readBounds(x, z, x + 32, z + 32)) {
+                        if (!shell.isEmpty()) include(result, shell.chunkX(), shell.chunkZ(),
+                                shell.floorY() & ~15, shell.maxY(), minU, minV, maxU, maxV);
+                    }
                 }
                 for (var map : surface.readBounds(x, z, x + 32, z + 32)) {
-                    if (map.isEmpty()) continue;
-                    int bottom = maxY;
-                    int top = minY;
-                    for (int h : map.heights()) {
-                        bottom = Math.min(bottom, h);
-                        top = Math.max(top, h);
-                    }
-                    include(result, map.chunkX(), map.chunkZ(), bottom - 24, top, minU, minV, maxU, maxV);
+                    var range = map.visibleHeights();
+                    if (range.empty()) continue;
+                    include(result, map.chunkX(), map.chunkZ(), range.bottom() - (map.slice().cave() ? 3 : 24),
+                            range.top(), minU, minV, maxU, maxV);
                 }
             }
         }

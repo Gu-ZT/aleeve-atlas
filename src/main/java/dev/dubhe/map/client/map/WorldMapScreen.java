@@ -33,7 +33,7 @@ import dev.dubhe.map.config.AtlasClientConfigs;
 import dev.dubhe.map.config.WaypointSendPolicy;
 import dev.dubhe.map.client.iso.IsoOverview;
 import dev.dubhe.map.iso.IsoDimensionCache;
-import dev.dubhe.map.map.CaveMode;
+import dev.dubhe.map.map.MapSlice;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
 import dev.dubhe.map.ping.ClientPings;
@@ -59,7 +59,6 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
@@ -107,10 +106,12 @@ public final class WorldMapScreen extends Screen {
 
     private final MapCanvas canvas;
     private boolean caveView;
+    private MapSlice viewSlice = MapSlice.SURFACE;
+    private double referenceY = 64.0;
     private boolean playerListKeyHeld;
     private MapDimensionCache cache;
     private @Nullable IsoDimensionCache isoCache;
-    private String isoDimensionKey = "";
+    private @Nullable String isoDimensionKey;
     private int lastMinU;
     private int lastMinV;
     private int lastMaxU = -1;
@@ -575,8 +576,7 @@ public final class WorldMapScreen extends Screen {
         for (Waypoint waypoint : ClientWaypoints.waypointsFor(this.viewedDimension)) {
             double x = width / 2.0 + (waypoint.pos().getX() + 0.5 - this.centerX)
                     * this.pixelsPerChunk;
-            double y = height / 2.0 + (waypoint.pos().getZ() + 0.5 - this.centerZ)
-                    * this.pixelsPerChunk;
+            double y = this.mapToScreenY(waypoint.pos().getY() + 0.5, waypoint.pos().getZ() + 0.5);
             if (waypoint.shareable() && x >= 0.0 && x <= width && y >= 0.0 && y <= height) {
                 ClientWaypoints.share(waypoint);
                 count++;
@@ -621,7 +621,7 @@ public final class WorldMapScreen extends Screen {
         this.advanceZoom(now);
         boolean animating = this.zoom.isAnimating();
         this.wasZoomAnimating = animating;
-        if (animating || wasAnimating || (this.isoCache != null) != this.is25D()) {
+        if (animating || wasAnimating || (this.isoDimensionKey != null) != this.is25D()) {
             this.refreshCanvas();
         } else {
             this.canvas.pollOverview();
@@ -648,15 +648,16 @@ public final class WorldMapScreen extends Screen {
             graphics.pose().translate(-viewWidth / 2.0F, -viewHeight / 2.0F, 0.0F);
         }
 
+        int sky = IsoLighting.forView(Minecraft.getInstance(), this.viewedDimension, this.caveView);
         if (this.is25D()) {
-            this.drawIsoTerrain(graphics, viewWidth, viewHeight);
+            this.drawIsoTerrain(graphics, viewWidth, viewHeight, sky);
         } else {
             if (!this.caveView) dev.dubhe.map.client.cartography.ImportedMapRenderer.draw(graphics,
                     this.centerX, this.centerZ, this.pixelsPerChunk, viewWidth, viewHeight,
-                    this.viewedDimension.location().toString());
+                    this.viewedDimension.location().toString(), AtlasRenderPipelines.ISO_TERRAIN, 0xFF000000 | sky);
             if (this.canvas.ready()) {
-                this.canvas.drawLayers((texture, x, z, stride, alpha) ->
-                        this.drawFlatLayer(graphics, viewWidth, viewHeight, texture, x, z, stride, alpha));
+                this.canvas.drawLayers((texture, x, z, layout, alpha) ->
+                        this.drawFlatLayer(graphics, viewWidth, viewHeight, texture, x, z, layout, alpha, sky));
             }
         }
 
@@ -669,7 +670,7 @@ public final class WorldMapScreen extends Screen {
         }
         RadarRenderer.renderOnWorldMap(graphics, AtlasClientConfigs.CONFIG,
                 Minecraft.getInstance(), this.viewedDimension,
-                this.centerX, this.centerZ, this.pixelsPerChunk, width, height, this.is25D());
+                this.centerX, this.centerZ, this.pixelsPerChunk, width, height, this.is25D(), this.referenceY);
         this.drawStructures(graphics, logicalMouseX, logicalMouseY);
         this.drawWaypoints(graphics);
         this.drawPings(graphics);
@@ -1021,17 +1022,8 @@ public final class WorldMapScreen extends Screen {
         return (alpha << 24) | (rgb & 0xFFFFFF);
     }
 
-    /// 当前世界地图是否以 2.5D 渲染（启用 2.5D、非洞穴视图、未处于声明模式，且当前维度未处于带天花板维度的顶棚下方）。
     private boolean is25D() {
-        if (this.claimModeActive() || !AtlasClientConfigs.CONFIG.map.enable25D || this.caveView) {
-            return false;
-        }
-        if (this.isCurrentDimension() && this.minecraft != null
-                && this.minecraft.level != null && this.minecraft.player != null
-                && CaveMode.isUnderDimensionCeiling(this.minecraft.level, this.minecraft.player.blockPosition())) {
-            return false;
-        }
-        return true;
+        return !this.claimModeActive() && AtlasClientConfigs.CONFIG.map.enable25D;
     }
 
     private void drawClaimOverlay(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -1153,7 +1145,7 @@ public final class WorldMapScreen extends Screen {
 
     private double mapToScreenY(double worldY, double worldZ) {
         if (this.is25D()) {
-            double centerV = dev.dubhe.map.iso.IsoProjection.v(64.0, this.centerZ);
+            double centerV = dev.dubhe.map.iso.IsoProjection.v(this.referenceY, this.centerZ);
             double v = dev.dubhe.map.iso.IsoProjection.v(worldY, worldZ);
             return this.height / 2.0 + (v - centerV) * this.pixelsPerChunk;
         }
@@ -1161,7 +1153,8 @@ public final class WorldMapScreen extends Screen {
     }
 
     private void drawFlatLayer(GuiGraphics graphics, int viewWidth, int viewHeight, ResourceLocation texture,
-            int originX, int originZ, int stride, int alpha) {
+            int originX, int originZ, MapCanvas.Layout layout, int alpha, int sky) {
+        int stride = layout.stride();
         int canvasOriginPixelX = originX * ChunkMapData.SIZE;
         int canvasOriginPixelZ = originZ * ChunkMapData.SIZE;
         // 视口左上角对应的世界坐标：屏幕像素 / 每区块像素 = 世界方块偏移。
@@ -1171,8 +1164,8 @@ public final class WorldMapScreen extends Screen {
         // 画布在世界坐标中的覆盖范围，与视口求交，避免采样越界导致画面拉伸。
         double canvasLeft = canvasOriginPixelX;
         double canvasTop = canvasOriginPixelZ;
-        double canvasRight = canvasOriginPixelX + MapCanvas.PIXELS * stride;
-        double canvasBottom = canvasOriginPixelZ + MapCanvas.PIXELS * stride;
+        double canvasRight = canvasOriginPixelX + layout.width() * stride;
+        double canvasBottom = canvasOriginPixelZ + layout.height() * stride;
         double visibleLeft = Math.max(topLeftWorldX, canvasLeft);
         double visibleTop = Math.max(topLeftWorldZ, canvasTop);
         double visibleRight = Math.min(topLeftWorldX + (double) viewWidth / this.pixelsPerChunk,
@@ -1193,25 +1186,27 @@ public final class WorldMapScreen extends Screen {
             graphics.pose().pushPose();
             graphics.pose().translate((float) screenX, (float) screenY, 0.0F);
             graphics.pose().scale(this.pixelsPerChunk * stride, this.pixelsPerChunk * stride, 1.0F);
-            AtlasGui.blit(graphics, AtlasRenderPipelines.GUI_TEXTURED, texture, 0, 0,
+            // 红通道 0 表示 2D，绿蓝通道携带天光，透明度仍用于画布切换。
+            AtlasGui.blit(graphics, AtlasRenderPipelines.ISO_TERRAIN, texture, 0, 0,
                     u, v, pixelWidth, pixelHeight, pixelWidth, pixelHeight,
-                    MapCanvas.PIXELS, MapCanvas.PIXELS, (alpha << 24) | 0xFFFFFF);
+                    layout.width(), layout.height(), (alpha << 24) | sky);
             graphics.pose().popPose();
         }
     }
 
-    private void drawIsoTerrain(GuiGraphics graphics, int viewWidth, int viewHeight) {
+    private void drawIsoTerrain(GuiGraphics graphics, int viewWidth, int viewHeight, int sky) {
         ClientMapManager manager = AtlasClientMap.manager();
         Minecraft minecraft = Minecraft.getInstance();
         if (manager == null || minecraft.level == null) {
             return;
         }
         var isoTiles = manager.isoTilesFor(this.viewedDimension);
-        isoTiles.switchDimension(this.isoDimensionKey);
+        if (this.isoDimensionKey == null || this.cache == null) return;
+        isoTiles.switchLayer(this.isoDimensionKey, this.viewSlice);
         isoTiles.drainCompleted();
 
         double centerU = this.centerX;
-        double centerV = dev.dubhe.map.iso.IsoProjection.v(64.0, this.centerZ);
+        double centerV = dev.dubhe.map.iso.IsoProjection.v(this.referenceY, this.centerZ);
         double halfU = viewWidth / (2.0 * this.pixelsPerChunk);
         double halfV = viewHeight / (2.0 * this.pixelsPerChunk);
         double minU = centerU - halfU;
@@ -1234,10 +1229,6 @@ public final class WorldMapScreen extends Screen {
         int tileUnits = dev.dubhe.map.iso.IsoProjection.TILE_UNITS;
         int tilePixels = dev.dubhe.map.iso.IsoProjection.TILE_PIXELS;
         float scale = this.pixelsPerChunk / dev.dubhe.map.iso.IsoProjection.PIXELS_PER_UNIT;
-        int sky = this.isCurrentDimension() ? IsoLighting.current(minecraft)
-                : IsoLighting.remote(minecraft.level, Level.OVERWORLD.equals(this.viewedDimension));
-
-        if (this.isoCache == null || this.cache == null) return;
         if (detailed) {
             isoTiles.reserveDetail((maxTU - minTU + 1) * (maxTV - minTV + 1));
             isoTiles.requestArea(minU, minV, maxU, maxV, this.isoCache, this.cache, level);
@@ -1418,7 +1409,7 @@ public final class WorldMapScreen extends Screen {
     /// 屏幕坐标 → 世界坐标（Z 轴；2.5D 模式下优先通过瓦片表面查表反推真实地表 Z）。
     private double screenToWorldZ(double screenX, double screenY) {
         if (this.is25D()) {
-            double centerV = dev.dubhe.map.iso.IsoProjection.v(64.0, this.centerZ);
+            double centerV = dev.dubhe.map.iso.IsoProjection.v(this.referenceY, this.centerZ);
             double v = centerV + (screenY - height / 2.0) / this.pixelsPerChunk;
             ClientMapManager manager = AtlasClientMap.manager();
             if (manager != null) {
@@ -1428,7 +1419,7 @@ public final class WorldMapScreen extends Screen {
                     return hit.blockZ() + 0.5;
                 }
             }
-            return dev.dubhe.map.iso.IsoProjection.zAt(v, 64.0);
+            return dev.dubhe.map.iso.IsoProjection.zAt(v, this.referenceY);
         }
         return this.centerZ + (screenY - height / 2.0) / this.pixelsPerChunk;
     }
@@ -1502,7 +1493,7 @@ public final class WorldMapScreen extends Screen {
         Component block = state.isAir()
                 ? Component.translatable("aleeve_atlas.screen.world_map.unknown")
                 : state.getBlock().getName();
-        ResourceLocation biomeId = pixel == null ? null : ResourceLocation.tryParse(pixel.biomeId());
+        ResourceLocation biomeId = pixel == null || pixel.biomeId().isEmpty() ? null : ResourceLocation.tryParse(pixel.biomeId());
         if (biomeId == null && sameDimension && minecraft.level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
             biomeId = minecraft.level.getBiome(pos).unwrapKey().map(key -> key.location()).orElse(null);
         }
@@ -1883,17 +1874,17 @@ public final class WorldMapScreen extends Screen {
         ClientPings.createLocal(new Vec3(worldX, y, worldZ), icon);
     }
 
-    /// 由地图缓存推断地表高度；无数据时回退到海平面以上默认值。
+    /// 由地图缓存推断地表高度；无数据时回退到当前视图参考高度。
     private int surfaceYAt(double worldX, double worldZ) {
         ChunkPos pos = new ChunkPos((int) Math.floor(worldX) >> 4, (int) Math.floor(worldZ) >> 4);
         var data = this.cache == null ? null : this.cache.peek(pos.x, pos.z).orElse(null);
         if (data == null) {
-            return 64;
+            return (int) Math.floor(this.referenceY);
         }
         int localX = (int) Math.floor(worldX) & 15;
         int localZ = (int) Math.floor(worldZ) & 15;
-        if (data.stateAt(localX, localZ).mapColor() == MapColor.NONE) {
-            return 64;
+        if (data.stateAt(localX, localZ).state().isAir()) {
+            return (int) Math.floor(this.referenceY);
         }
         return data.heightAt(localX, localZ);
     }
@@ -2012,7 +2003,9 @@ public final class WorldMapScreen extends Screen {
             boolean smooth = AtlasClientConfigs.CONFIG.map.smoothZoom;
             double factor = scrollY > 0 ? 1.25 : 0.8;
             WorldMapZoom.Camera camera = this.zoom.scroll(this.centerX, this.centerZ,
-                    this.width, this.height, mapMouseX, mapMouseY, factor, smooth, now);
+                    this.width, this.height, mapMouseX, this.is25D()
+                            ? this.height * 0.5 + (mapMouseY - this.height * 0.5) / dev.dubhe.map.iso.IsoProjection.SIN
+                            : mapMouseY, factor, smooth, now);
             this.centerX = camera.centerX();
             this.centerZ = camera.centerZ();
             this.pixelsPerChunk = camera.pixelsPerChunk();
@@ -2027,6 +2020,10 @@ public final class WorldMapScreen extends Screen {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (Minecraft.getInstance().options.keyPlayerList.matches(keyCode, scanCode)) {
             this.playerListKeyHeld = true;
+        }
+        // 保留雷达按住状态，阻止 Tab、Shift+Tab 和系统连发进入原版焦点导航。
+        if (keyCode == GLFW.GLFW_KEY_TAB) {
+            return true;
         }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && this.dimensionMenuOpen) {
             this.dimensionMenuOpen = false;
@@ -2061,7 +2058,7 @@ public final class WorldMapScreen extends Screen {
         if (Minecraft.getInstance().options.keyPlayerList.matches(keyCode, scanCode)) {
             this.playerListKeyHeld = false;
         }
-        return super.keyReleased(keyCode, scanCode, modifiers);
+        return keyCode == GLFW.GLFW_KEY_TAB || super.keyReleased(keyCode, scanCode, modifiers);
     }
 
     /// 世界地图会接收界面按键事件，不能依赖仅在游戏内更新的 KeyMapping 状态。
@@ -2258,17 +2255,23 @@ public final class WorldMapScreen extends Screen {
         ClientMapManager manager = AtlasClientMap.manager();
         if (manager != null) {
             ClientMapManager.ViewCache view = manager.viewCacheFor(this.viewedDimension);
+            if (!this.viewSlice.sameLayer(view.slice()) || this.cache != view.cache()) {
+                var player = Minecraft.getInstance().player;
+                this.referenceY = view.caveView() && this.isCurrentDimension() && player != null ? player.getY() : 64.0;
+            }
             this.cache = view.cache();
+            this.viewSlice = view.slice();
             this.caveView = view.caveView();
         }
         // 2.5D 只消费区块缓存。平移、缩放或采样时无需再生成一份隐藏的 2D 画布。
         if (manager != null && this.is25D()) {
-            this.isoCache = manager.isoCacheFor(this.viewedDimension);
+            this.isoCache = this.caveView ? null : manager.isoCacheFor(this.viewedDimension);
             this.isoDimensionKey = dev.dubhe.map.storage.ServerKey.resolveMapCache(Minecraft.getInstance())
                     + "/" + this.viewedDimension.location();
             return;
         }
         this.isoCache = null;
+        this.isoDimensionKey = null;
         if (!this.canvas.ready()) {
             this.canvas.register();
         }

@@ -13,6 +13,7 @@ import dev.dubhe.map.iso.IsoTileBaker;
 import dev.dubhe.map.iso.IsoTileImage;
 import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapDimensionCache;
+import dev.dubhe.map.map.MapSlice;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -104,6 +105,11 @@ public final class IsoTileManager {
 
     private int capacity = BASE_CAPACITY;
     private String activeDimensionKey = "";
+    private MapSlice activeSlice = MapSlice.SURFACE;
+    private boolean depthShading;
+    private @Nullable IsoMinimapTexture previous;
+    private long transitionStart;
+    private boolean previousCave;
     private IsoMapStyle activeStyle = IsoMapStyle.SMOOTH;
     private volatile long generation;
     private final Long2ObjectLinkedOpenHashMap<IsoTileImage> tiles = new Long2ObjectLinkedOpenHashMap<>();
@@ -148,6 +154,10 @@ public final class IsoTileManager {
         return true;
     }
 
+    public boolean displaysSurface(String dimensionId) {
+        return !this.activeSlice.cave() && this.activeDimensionKey.endsWith("/" + dimensionId);
+    }
+
     public String activeDimensionKey() {
         return this.activeDimensionKey;
     }
@@ -157,7 +167,7 @@ public final class IsoTileManager {
     }
 
     public void ensureMinimapRegistered() {
-        // 世界地图在 HUD 提取完纹理视图后也会调用 switchDimension。只能在下一次客户端 tick 更换小地图。
+        // 世界地图在 HUD 提取完纹理视图后也会调用 switchLayer。只能在下一次客户端 tick 更换小地图。
         int planes = this.staging.getHeight() / IsoTileImage.HEIGHT;
         if (this.minimapTexture.planes() != planes) {
             this.minimapTexture.close();
@@ -169,6 +179,7 @@ public final class IsoTileManager {
     }
 
     public void onResourceReload() {
+        this.endTransition();
         this.overview.register();
         if (this.minimapTexture.ready()) {
             this.minimapTexture.register();
@@ -179,19 +190,73 @@ public final class IsoTileManager {
     }
 
     public void switchDimension(String dimensionKey) {
+        this.switchLayer(dimensionKey, MapSlice.SURFACE);
+    }
+
+    public void switchLayer(String dimensionKey, MapSlice slice) {
         IsoMapStyle style = AtlasClientConfigs.CONFIG.map.isoMapStyle;
-        if (this.activeDimensionKey.equals(dimensionKey) && this.activeStyle == style) {
+        boolean shading = slice.cave() && !slice.fullCave() && AtlasClientConfigs.CONFIG.caves.depthShading;
+        boolean sameWorld = this.activeDimensionKey.equals(dimensionKey);
+        boolean sameLayer = this.activeSlice.sameLayer(slice);
+        if (sameWorld && sameLayer && this.activeStyle == style && shading == this.depthShading) {
             return;
+        }
+        // 只保留上一张已拼好的 HUD 图，不持有两套瓦片。跨世界、重载和切换画质时禁止混合。
+        boolean blend = sameWorld && !sameLayer && this.minimapTexture.ready() && this.activeStyle == style;
+        IsoMinimapTexture old = this.minimapTexture;
+        if (blend) {
+            ResourceLocation id = old.textureId().equals(IsoMinimapTexture.defaultId())
+                    ? AleeveAtlas.id("minimap_iso_alternate") : IsoMinimapTexture.defaultId();
+            this.minimapTexture = new IsoMinimapTexture(id, old.planes());
         }
         // 样式只影响派生瓦片。换代后丢弃仍在后台计算的旧结果，保留区块壳层。
         this.clearAll();
+        if (blend) {
+            this.previous = old;
+            this.previousCave = this.activeSlice.cave();
+            this.transitionStart = System.nanoTime() + 350_000_000L;
+        }
         if ((style == IsoMapStyle.CINEMATIC) != (this.activeStyle == IsoMapStyle.CINEMATIC)) {
             int planes = style == IsoMapStyle.CINEMATIC ? IsoTileImage.CINEMATIC_PLANES : IsoTileImage.BASE_PLANES;
             this.staging.close();
             this.staging = new NativeImage(IsoTileImage.WIDTH, IsoTileImage.HEIGHT * planes, false);
         }
         this.activeDimensionKey = dimensionKey;
+        this.activeSlice = slice;
+        this.depthShading = shading;
         this.activeStyle = style;
+    }
+
+    public @Nullable IsoMinimapTexture previousMinimap() { return this.previous; }
+    public boolean previousCave() { return this.previousCave; }
+
+    public float transition() {
+        if (this.previous == null) return 1;
+        float t = Math.clamp((System.nanoTime() - this.transitionStart) / 280_000_000.0F, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    private void endTransition() {
+        if (this.previous != null) this.previous.close();
+        this.previous = null;
+    }
+
+    IsoTileBaker.ChunkLookup lookup(@Nullable IsoDimensionCache iso, @Nullable MapDimensionCache flat, @Nullable Level level) {
+        return IsoTileBaker.lookup(iso, flat, level, this.activeSlice, this.depthShading);
+    }
+
+    /// 洞穴无远距离日影。洞口封闭或挖穿时，旧地板和新地板所在的两段投影都要更新。
+    public void invalidateCave(ChunkMapData data, @Nullable ChunkMapData old) {
+        if (!this.activeSlice.sameLayer(data.slice())) return;
+        var range = data.visibleHeights();
+        var before = old != null ? old.visibleHeights() : range;
+        int floor = Math.min(range.bottom(), before.bottom());
+        int top = Math.max(range.top(), before.top());
+        if (top < floor) return;
+        int x = data.chunkX() * 16;
+        int z = data.chunkZ() * 16;
+        this.overview.explore(data.chunkX(), data.chunkZ(), floor - 3, top);
+        this.invalidateArea(x - 9, x + 24, IsoProjection.v(top + 10, z - 9), IsoProjection.v(floor - 12, z + 25));
     }
 
     /// 将区块 `(chunkX, chunkZ)` 对应的所有 2.5D 瓦片（含阴影影响邻域）标脏以重新烘焙。
@@ -315,7 +380,7 @@ public final class IsoTileManager {
                         // 已显示的电影级瓦片合并相邻更新。首张预览及切换画质不等待。
                         if (film && !missing && !refine
                                 && System.nanoTime() - this.dirtySince.get(key) < MERGE_NANOS) continue;
-                        if (lookup == null) lookup = IsoTileBaker.lookup(isoCache, flatCache, level);
+                        if (lookup == null) lookup = this.lookup(isoCache, flatCache, level);
                         boolean preview = film && missing && !this.compute.available();
                         this.schedule(u, v, key, lookup, preview ? IsoMapStyle.SMOOTH : this.activeStyle);
                     }
@@ -411,12 +476,12 @@ public final class IsoTileManager {
             return null;
         }
         int localU = (int) Math.floor(u) - tu * IsoProjection.TILE_UNITS;
-        int localV = (int) Math.floor(v) - tv * IsoProjection.TILE_UNITS;
-        short sy = tile.surfaceYAt(localU, localV);
+        double localV = v - tv * (double) IsoProjection.TILE_UNITS;
+        short sy = tile.pickY(localU, localV);
         if (sy == IsoTileImage.NO_SURFACE) {
             return null;
         }
-        return new SurfaceHit((int) Math.floor(u), sy, tile.surfaceZAt(localU, localV));
+        return new SurfaceHit((int) Math.floor(u), sy, tile.pickZ(localU, localV));
     }
 
     /// 查询世界 `(worldX, worldZ)` 处的地表高度（用于贴地覆层与无 Y 坐标的标记投影）。
@@ -444,9 +509,15 @@ public final class IsoTileManager {
         this.requestArea(centerU - half, centerV - half, centerU + half, centerV + half,
                 isoCache, flatCache, level);
         this.minimapTexture.update(centerU, centerV, this::minimapPage);
+        if (this.previous != null) {
+            long center = IsoProjection.packTile(IsoProjection.tileU(centerU), IsoProjection.tileV(centerV));
+            if (this.tiles.containsKey(center)) this.transitionStart = Math.min(this.transitionStart, System.nanoTime());
+            if (this.transition() >= 1) this.endTransition();
+        }
     }
 
     public void clearAll() {
+        this.endTransition();
         this.generation++;
         this.capacity = BASE_CAPACITY;
         this.overview.close();
