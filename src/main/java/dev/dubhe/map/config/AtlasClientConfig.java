@@ -23,14 +23,15 @@ public class AtlasClientConfig {
     public MapSettings map = new MapSettings();
 
     public static class MapSettings {
-        @Comment("Enable 2.5D isometric rendering for both the minimap and world map. Caves automatically use 2D, and the minimap locks north while in 2.5D.")
+        @Comment("Keep the minimap and world map in 2.5D above and below ground. Caves show a cutaway of the selected layer. The minimap stays north-up.")
         public boolean enable25D = true;
 
         @Comment("Smooth softens slopes. Sharp preserves block edges. Cinematic adds soft shadows, indirect light, translucent foliage and water reflections to Smooth on both 2.5D maps. Uses more CPU and memory.")
         public IsoMapStyle isoMapStyle = IsoMapStyle.CINEMATIC;
 
-        @Comment("Map color scheme used by 2D minimap and world map views (including caves). 2.5D uses vanilla texture colors.")
-        public MapColorScheme colorScheme = MapColorScheme.VANILLA;
+        @SerializedName("2D Map Style")
+        @Comment("Terrain uses block textures, terrain shadows and water depth on both 2D maps. Changing the style recolors explored areas. 2.5D has its own style.")
+        public MapColorScheme colorScheme = MapColorScheme.TERRAIN;
 
         @Comment("Player indicator style on the minimap and world map. Changes apply immediately.")
         public PlayerIndicatorType playerIndicator = PlayerIndicatorType.ANTIALIASED_DROPLET;
@@ -146,7 +147,7 @@ public class AtlasClientConfig {
         public int offsetY = 0;
 
         @Comment("Keep north fixed up instead of rotating with the camera.")
-        public boolean lockNorth = false;
+        public boolean lockNorth = true;
 
         @Comment("Show coordinates below the minimap.")
         public boolean showCoords = true;
@@ -167,6 +168,9 @@ public class AtlasClientConfig {
     public static class Radar {
         @Comment("Entity radar display mode.")
         public RadarDisplayMode displayMode = RadarDisplayMode.HYBRID;
+
+        @Comment("Use static 3D models or spawn eggs for mobs. Other entities use models and players use heads.")
+        public RadarIconStyle iconStyle = RadarIconStyle.MODEL;
 
         @Comment("Show entity names: OFF, ALWAYS, or while holding the player-list key (Tab by default).")
         public RadarNameDisplay nameDisplay = RadarNameDisplay.OFF;
@@ -224,8 +228,8 @@ public class AtlasClientConfig {
             @Comment("Dropped item dot color as a hex string.")
             public String itemColor = "#FF55FF";
 
-            @Comment("Show miscellaneous entities on the radar.")
-            public boolean showMisc = false;
+            @Comment("Show armor stands, boats, item frames and other entities as smaller dots or 3D models.")
+            public boolean showMisc = true;
 
             @Comment("Miscellaneous entity dot color as a hex string.")
             public String miscColor = "#9B59B6";

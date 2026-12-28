@@ -81,7 +81,7 @@ final class IsoCinematicLighting {
             this.lastZ = z;
             this.lastY = top ? y : Float.NaN;
             this.lastMaterial = material;
-            this.arc = this.sunArc(x, sy, z, sz);
+            this.arc = this.scene.cave ? 0 : this.sunArc(x, sy, z, sz);
             if (!water) {
                 this.hemisphere(x, sy, z, sz, top, material);
             }
@@ -159,7 +159,7 @@ final class IsoCinematicLighting {
             float cover = Math.max(0, this.scene.columnTop(this.hitX, this.hitZ) - this.hitY - 1);
             float source = (this.hitTop ? 1.0F : 0.52F) / (1 + 0.9F * cover);
             float weight = source / (1 + 0.035F * this.distance * this.distance);
-            float[] rgb = this.scene.blockAlbedo(this.hit, this.hitX, this.hitZ, this.hitTop);
+            float[] rgb = this.reflectedColor();
             red += weight * rgb[0];
             green += weight * rgb[1];
             blue += weight * rgb[2];
@@ -188,7 +188,7 @@ final class IsoCinematicLighting {
                 sky++;
                 continue;
             }
-            float[] color = this.scene.blockAlbedo(this.hit, this.hitX, this.hitZ, this.hitTop);
+            float[] color = this.reflectedColor();
             red += color[0];
             green += color[1];
             blue += color[2];
@@ -197,6 +197,11 @@ final class IsoCinematicLighting {
         this.bent = sky * 5;
         this.ambient = IsoTileImage.abgr(WATER << 6, Math.round(red * 85),
                 Math.round(green * 85), Math.round(blue * 85));
+    }
+
+    private float[] reflectedColor() {
+        int light = this.scene.reflectedLight(this.hit, this.hitX, this.hitZ);
+        return this.scene.reflectedColor(this.hit, this.hitX, this.hitZ, this.hitTop, light);
     }
 
     /// 从格心的局部坐标起步，避免大世界坐标的浮点精度损失。日光积累穿过叶片的实际光程。
@@ -223,7 +228,7 @@ final class IsoCinematicLighting {
             float end = Math.min(reach, Math.min(tx, Math.min(ty, tz)));
             if (this.scene.columnTop(x, z) > by) {
                 int id = this.scene.stateIdAt(x, by, z);
-                if (id >= 0 && this.looks.kind(id) == IsoBlockLooks.SOLID) {
+                if (id >= 0 && this.scene.reflects(id)) {
                     float plane = (by + this.looks.topHeight(id) - y) / dy;
                     float near = dy > 0 ? t : Math.max(t, plane);
                     float far = dy > 0 ? Math.min(end, plane) : end;

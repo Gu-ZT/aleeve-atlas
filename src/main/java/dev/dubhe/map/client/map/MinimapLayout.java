@@ -8,6 +8,7 @@ import dev.dubhe.map.config.MinimapBorderStyle;
 import dev.dubhe.map.config.MinimapPosition;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.neoforged.neoforge.client.extensions.common.IClientMobEffectExtensions;
 
 /// 小地图在屏幕上的布局。
 ///
@@ -61,6 +62,11 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         int screenHeight = minecraft.getWindow().getGuiScaledHeight();
         int[] normal = computeBox(config.minimap.position, config.minimap.scale,
                 config.minimap.offsetX, config.minimap.offsetY, screenWidth, screenHeight);
+        int effects = effectBottom(minecraft, player, screenWidth - normal[0] - normal[2]);
+        if (effects > 0) {
+            avoidEffects(normal, config.minimap.position, screenHeight, effects,
+                    MinimapRenderer.countInfoLines(config, minecraft));
+        }
         boolean focused = focused(minecraft);
         long now = System.nanoTime();
         double elapsed = lastFocusUpdate == 0L ? 0.0 : (now - lastFocusUpdate) / 1.0E9;
@@ -80,7 +86,7 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         var position = player.getPosition(minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false));
         ClientMapManager manager = AtlasClientMap.manager();
         boolean cave = manager != null && manager.displaySlice().cave();
-        boolean isometric = manager != null ? manager.is25DActive() : config.map.enable25D && !cave;
+        boolean isometric = manager != null ? manager.is25DActive() : config.map.enable25D;
         double zoom = VIEW_ZOOM.sample(MinimapZoom.target(config, cave), config.map.smoothZoom, now);
         return new MinimapLayout(box[0], box[1], box[2],
                 position.x, position.y, position.z, zoom, config.minimap.borderWidth, isometric);
@@ -109,6 +115,43 @@ public record MinimapLayout(int x, int y, int size, double centerWorldX, double 
         origin[0] = clamp(origin[0], 0, Math.max(0, screenWidth - size));
         origin[1] = clamp(origin[1], 0, Math.max(0, screenHeight - size));
         return new int[] { origin[0], origin[1], size };
+    }
+
+    /// 与 Hud.extractEffects 使用相同的可见性和分行规则，背包自行显示效果时不占用 HUD。
+    private static int effectBottom(Minecraft minecraft, LocalPlayer player, int rightGap) {
+        var effects = player.getActiveEffects();
+        var screen = minecraft.gui.screen();
+        if (effects.isEmpty() || (screen != null && screen.showsActiveEffects())) return 0;
+        int beneficial = 0;
+        int other = 0;
+        for (var effect : effects) {
+            if (!effect.showIcon() || !IClientMobEffectExtensions.of(effect).isVisibleInGui(effect)) continue;
+            if (effect.getEffect().value().isBeneficial()) beneficial++;
+            else other++;
+        }
+        return effectBottom(rightGap, beneficial, other, minecraft.isDemo());
+    }
+
+    static int effectBottom(int rightGap, int beneficial, int other, boolean demo) {
+        // 每行从右向左按 25 像素排列。即使第一行为空，非增益效果仍在第二行。
+        int top = demo ? 16 : 1;
+        if (other * 25 > rightGap) return top + 26 + 24;
+        return beneficial * 25 > rightGap ? top + 24 : 0;
+    }
+
+    static void avoidEffects(int[] box, MinimapPosition position, int screenHeight, int bottom, int infoLines) {
+        boolean above = position == MinimapPosition.BOTTOM_LEFT || position == MinimapPosition.BOTTOM_RIGHT;
+        int infoHeight = infoLines == 0 ? 0 : 4 + infoLines * 10;
+        int top = bottom + MARGIN + (above ? infoHeight : 0);
+        if (bottom == 0 || box[1] >= top) return;
+        // 极大缩放时给信息栏也留出空间，右侧预设保持右边缘不动。
+        int available = Math.max(1, screenHeight - bottom - 2 * MARGIN - infoHeight);
+        int size = Math.min(box[2], available);
+        if (position == MinimapPosition.TOP_RIGHT || position == MinimapPosition.BOTTOM_RIGHT) {
+            box[0] += box[2] - size;
+        }
+        box[1] = Math.min(top, screenHeight - size);
+        box[2] = size;
     }
 
     public static boolean focused(Minecraft minecraft) {

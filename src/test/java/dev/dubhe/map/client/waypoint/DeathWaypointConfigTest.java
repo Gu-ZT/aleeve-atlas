@@ -20,7 +20,7 @@ class DeathWaypointConfigTest {
     @Test
     void defaultConfigValuesMatchExpectations() {
         AtlasClientConfig config = new AtlasClientConfig();
-        Assertions.assertEquals(MapColorScheme.VANILLA, config.map.colorScheme);
+        Assertions.assertEquals(MapColorScheme.TERRAIN, config.map.colorScheme);
         Assertions.assertEquals(PlayerIndicatorType.ANTIALIASED_DROPLET, config.map.playerIndicator);
         Assertions.assertTrue(config.map.smoothZoom);
         Assertions.assertFalse(config.map.showChunkGrid);
