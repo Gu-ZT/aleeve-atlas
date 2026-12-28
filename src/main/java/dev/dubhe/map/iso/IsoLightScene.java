@@ -51,12 +51,12 @@ public final class IsoLightScene {
         int base = 1 + pixel * 3;
         int floor = (int) Math.floor(y + (top ? 0.003F : 0));
         int flags = material | (top ? 4 : 0) | (top && baker.aboveNeighbors(x, floor, z) ? 8 : 0);
-        this.data.set(base, (row << 4) | flags);
+        this.data.set(base, (row << 4) | flags | (baker.cave ? Integer.MIN_VALUE : 0));
         this.data.set(base + 1, Float.floatToRawIntBits(y));
         this.data.set(base + 2, Float.floatToRawIntBits((float) Math.clamp(localZ, 0.0, 0.999)));
         // 日光只向上，半球和反射在 8 格内。仅打包次级射线可能经过的高度范围。
         this.low[row] = Math.min(this.low[row], floor - IsoTileBaker.SKY_REACH);
-        this.high[row] = Math.max(this.high[row], floor + BORDER);
+        this.high[row] = Math.max(this.high[row], floor + (baker.cave ? REACH : BORDER));
     }
 
     void pack(IsoTileBaker baker, IsoBlockLooks looks) {
@@ -70,7 +70,8 @@ public final class IsoLightScene {
             }
             if (bottom > ceiling) continue;
             int z = this.originZ + row;
-            for (int col = 0; col < COLS; col++) {
+            int margin = baker.cave ? BORDER - REACH : 0;
+            for (int col = margin; col < COLS - margin; col++) {
                 int x = this.originX + col;
                 float top = baker.columnTop(x, z);
                 if (top <= bottom) continue;
@@ -83,10 +84,11 @@ public final class IsoLightScene {
                 this.data.size(offset + 4 + last - bottom);
                 for (int y = bottom; y <= last; y++) {
                     int id = baker.stateIdAt(x, y, z);
-                    if (id < 0 || looks.kind(id) != IsoBlockLooks.SOLID) continue;
+                    if (id < 0 || !baker.reflects(id)) continue;
                     int tint = looks.tint(id);
                     int color = tint > 0 ? baker.biomeTints(x, z)[tint] : 0;
-                    long key = ((long) id << 32) | (color & 0xFFFFFFFFL);
+                    int light = baker.reflectedLight(id, x, z);
+                    long key = ((long) id << 32) | (light << 24) | (color & 0xFFFFFFL);
                     int slot = (id ^ color) & 255;
                     int index = this.recentKeys[slot] == key ? this.recentOffsets[slot] : 0;
                     if (index == 0) index = this.materials.get(key);
@@ -95,8 +97,8 @@ public final class IsoLightScene {
                         this.materials.put(key, index);
                         float h = looks.topHeight(id);
                         this.data.add(Float.floatToRawIntBits(looks.foliage(id) ? -h : h));
-                        this.rgb(baker.blockAlbedo(id, x, z, true));
-                        this.rgb(baker.blockAlbedo(id, x, z, false));
+                        this.rgb(baker.reflectedColor(id, x, z, true, light));
+                        this.rgb(baker.reflectedColor(id, x, z, false, light));
                     }
                     this.recentKeys[slot] = key;
                     this.recentOffsets[slot] = index;

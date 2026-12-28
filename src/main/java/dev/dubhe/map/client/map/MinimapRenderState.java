@@ -23,16 +23,9 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRec
         boolean circular, int style, int borderColor, int sky) implements GuiElementRenderState {
     private static final Identifier WINDOW = Identifier.withDefaultNamespace("textures/gui/advancements/window.png");
 
-    MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRectangle scissorArea,
-            ScreenRectangle bounds, MinimapLayout layout, Matrix3x2fc terrainUv, float brightness,
-            boolean circular, int style, int borderColor) {
-        this(textureSetup, pose, scissorArea, bounds, layout, terrainUv, brightness, circular, style, borderColor,
-                IsoLighting.FLAT_MAP);
-    }
-
     static MinimapRenderState create(GuiGraphicsExtractor graphics, MapTexture texture,
             MinimapLayout layout, AtlasClientConfig.Minimap config, boolean circular,
-            float rotationDegrees, float brightness) {
+            float rotationDegrees, float brightness, int sky) {
         var textures = Minecraft.getInstance().getTextureManager();
         var map = textures.getTexture(texture.textureId());
         // 双采样器管线要求两个槽位都有绑定；非原版风格不必加载进度窗口。
@@ -53,14 +46,15 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRec
         int color = config.borderStyle == MinimapBorderStyle.SOLID
                 ? ColorUtil.parseRgba(config.solidBorderColor, MinimapBorderStyle.DEFAULT_COLOR)
                 : MinimapBorderStyle.DEFAULT_COLOR;
+        // 天光占 15 位，取反后以负数标识 2D 纹理，保留全部昼夜和洞穴参数。
         return new MinimapRenderState(setup, pose, scissor, scissor == null ? bounds : scissor.intersection(bounds),
-                layout, uv, brightness, circular, style, color);
+                layout, uv, brightness, circular, style, color, ~sky);
     }
 
     /// 2.5D 模式小地图绘制状态：强制固定北向（旋转角为 0），复用同一套圆/方遮罩与边框管线。
     static MinimapRenderState createIso(GuiGraphicsExtractor graphics,
             dev.dubhe.map.client.iso.IsoMinimapTexture texture, MinimapLayout layout,
-            AtlasClientConfig.Minimap config, boolean circular, float brightness) {
+            AtlasClientConfig.Minimap config, boolean circular, float brightness, int sky, float opacity) {
         var textures = Minecraft.getInstance().getTextureManager();
         var map = textures.getTexture(texture.textureId());
         var frame = config.borderStyle == MinimapBorderStyle.VANILLA ? textures.getTexture(WINDOW) : map;
@@ -86,7 +80,7 @@ record MinimapRenderState(TextureSetup textureSetup, Matrix3x2fc pose, ScreenRec
                 ? ColorUtil.parseRgba(config.solidBorderColor, MinimapBorderStyle.DEFAULT_COLOR)
                 : MinimapBorderStyle.DEFAULT_COLOR;
         return new MinimapRenderState(setup, pose, scissor, scissor == null ? bounds : scissor.intersection(bounds),
-                layout, uv, brightness, circular, style, color, IsoLighting.current(Minecraft.getInstance()));
+                layout, uv, brightness, circular, style | (Math.round((1 - opacity) * 255) << 2), color, sky);
     }
 
     /// 将面板上的 [-1, 1] 坐标变换到地图纹理，保留玩家位置和缩放的小数部分。

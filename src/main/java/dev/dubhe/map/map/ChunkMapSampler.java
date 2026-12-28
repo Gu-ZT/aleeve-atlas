@@ -52,12 +52,17 @@ public final class ChunkMapSampler {
     ///
     /// 分层洞穴限制扫描深度；完整洞穴跳过每一列最外层的顶棚，适用于下界。
     public static ChunkMapData sample(Level level, ChunkPos pos, MapSlice slice) {
+        return sample(level, pos, slice, Integer.MAX_VALUE);
+    }
+
+    public static ChunkMapData sample(Level level, ChunkPos pos, MapSlice slice, int focus) {
         LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x(), pos.z());
         if (chunk == null) {
             return null;
         }
         ChunkMapData data = new ChunkMapData(pos.x(), pos.z());
         data.setSlice(slice);
+        data.setCaveFocus(focus);
         int minY = slice.scanBottom(level.getMinY());
         // 跳过整段空气，保留最高非空区段上方一格，供洞穴模式识别露天列。
         int airSection = chunk.getSectionYFromSectionIndex(chunk.getHighestFilledSectionIndex() + 1);
@@ -73,11 +78,21 @@ public final class ChunkMapSampler {
                 int surfaceY = minY;
                 ChunkMapData.PixelState pixel = ChunkMapData.PixelState.EMPTY;
                 CaveColumn column = new CaveColumn(slice);
+                boolean checkOpening = slice.fullCave() && focus >= minY && focus < topY;
                 for (int y = topY; y >= minY; y--) {
                     cursor.set(worldX, y, worldZ);
                     BlockState state = chunk.getBlockState(cursor);
                     if (!column.visible(state) || isIgnoredReplaceablePlant(state)) {
                         continue;
+                    }
+                    if (checkOpening && y > focus) {
+                        checkOpening = false;
+                        // 完整洞穴仍从外层顶棚开始。若同一列存在玩家所在的通道，就从该开口继续向下找地板。
+                        if (openAt(chunk, cursor, focus)) {
+                            y = focus + 1;
+                            continue;
+                        }
+                        cursor.setY(y);
                     }
                     FluidState fluid = state.getFluidState();
                     MapColor mapColor = state.getMapColor(level, cursor);
@@ -103,9 +118,38 @@ public final class ChunkMapSampler {
                     break;
                 }
                 data.setPixel(localX, localZ, pixel, surfaceY);
+                if (slice.cave() && pixel != ChunkMapData.PixelState.EMPTY) {
+                    cursor.set(worldX, surfaceY, worldZ);
+                    caveProfile(data, localX, localZ, chunk, cursor, minY, topY);
+                }
             }
         }
         return data.refreshLighting(level);
+    }
+
+    static boolean openAt(BlockGetter chunk, BlockPos.MutableBlockPos cursor, int focus) {
+        BlockState feet = chunk.getBlockState(cursor.setY(focus));
+        BlockState head = chunk.getBlockState(cursor.setY(focus + 1));
+        return !CaveMode.isRoof(feet) && !CaveMode.isRoof(head);
+    }
+
+    /// 只记录衬底厚度，不读取未暴露岩层的材质。悬桥、台阶和矿井不会长出直通深渊的柱子。
+    /// 火把等无地图色的光源保存在地板上，既不吞掉可通行面，也不穿过实体顶棚采到楼上灯具。
+    static void caveProfile(ChunkMapData data, int x, int z, BlockGetter chunk,
+            BlockPos.MutableBlockPos cursor, int minY, int topY) {
+        int y = cursor.getY();
+        int thickness = 0;
+        if (chunk.getBlockState(cursor).isSolidRender()) {
+            while (thickness < 3 && y - thickness > minY
+                    && chunk.getBlockState(cursor.setY(y - thickness - 1)).isSolidRender()) thickness++;
+        }
+        BlockState lamp = Blocks.AIR.defaultBlockState();
+        for (int dy = 1; dy <= 3 && y + dy <= topY; dy++) {
+            BlockState state = chunk.getBlockState(cursor.setY(y + dy));
+            if (CaveMode.isRoof(state)) break;
+            if (state.getLightEmission() > lamp.getLightEmission()) lamp = state;
+        }
+        data.setCaveProfile(x, z, thickness, lamp);
     }
 
     /// 2D 色板只保留一层覆盖物和一层底色。玻璃下的空气不增厚，扫描不越过当前洞穴层。

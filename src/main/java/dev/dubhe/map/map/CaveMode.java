@@ -70,17 +70,30 @@ public final class CaveMode {
     public static final class Tracker {
         private MapSlice current;
         private long lastToggle;
+        private long pendingSince = -1;
 
         public MapSlice update(MapSlice detected, long tick) {
-            if (this.current == null || this.current.cave() != detected.cave() && tick - this.lastToggle >= 20) {
+            if (this.current == null) {
                 this.current = detected;
                 this.lastToggle = tick;
             } else if (this.current.cave() == detected.cave()) {
+                this.pendingSince = -1;
                 this.current = detected;
+            } else {
+                // 穿过短屋檐不换层。候选状态需持续 6 tick，同时保留原有的最短切换间隔。
+                if (this.pendingSince < 0) this.pendingSince = tick;
+                if (tick - this.lastToggle >= 20 && tick - this.pendingSince >= 6) {
+                    this.current = detected;
+                    this.lastToggle = tick;
+                    this.pendingSince = -1;
+                }
             }
             return this.current;
         }
 
-        public void reset() { this.current = null; }
+        public void reset() {
+            this.current = null;
+            this.pendingSince = -1;
+        }
     }
 }

@@ -16,7 +16,7 @@ class MinimapRenderStateTest {
         var state = new MinimapRenderState(TextureSetup.noTexture(), new Matrix3x2f(), null,
                 new ScreenRectangle(12, 7, 129, 129), layout,
                 MinimapRenderState.terrainUv(104, 104, layout.coveredBlocks(), 37),
-                0.75F, true, 0, 0x80123456);
+                0.75F, true, 0, 0x80123456, ~IsoLighting.fromSunAngle(45));
         var pipeline = state.pipeline();
         var format = pipeline.getVertexFormatBinding(0);
         try (var buffer = ByteBufferBuilder.exactlySized(4 * format.getVertexSize())) {
@@ -32,6 +32,9 @@ class MinimapRenderStateTest {
                     Assertions.assertEquals(i == 1 || i == 2 ? 129 : -129, vertices.getShort(local + 2));
                     int color = start + format.getElement("Color").offset();
                     Assertions.assertEquals(128, Byte.toUnsignedInt(vertices.get(color + 3)));
+                    int lighting = vertices.getShort(start + format.getElement("UV2").offset() + 2);
+                    Assertions.assertTrue(lighting < 0);
+                    Assertions.assertEquals(IsoLighting.fromSunAngle(45), ~lighting);
                     int metrics = start + format.getElement("UV3").offset();
                     Assertions.assertEquals(4.25F, vertices.getFloat(metrics));
                     Assertions.assertEquals(0.75F, vertices.getFloat(metrics + 4));

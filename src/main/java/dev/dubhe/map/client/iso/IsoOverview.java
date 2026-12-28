@@ -292,8 +292,8 @@ public final class IsoOverview implements AutoCloseable {
         page.copy(slot, this.scratch(), null);
     }
 
-    private void prepare(View view, IsoDimensionCache iso, MapDimensionCache flat, int minY, int maxY) {
-        var shells = iso.snapshotForSync();
+    private void prepare(View view, @Nullable IsoDimensionCache iso, MapDimensionCache flat, int minY, int maxY) {
+        var shells = iso == null ? null : iso.snapshotForSync();
         var surface = flat.snapshotForSync();
         long gen = ++this.generation;
         this.duringRead.clear();
@@ -438,7 +438,7 @@ public final class IsoOverview implements AutoCloseable {
     }
 
     public float draw(GuiGraphicsExtractor graphics, double x, double y, int width, int height,
-            float zoom, float targetZoom, int sky, IsoDimensionCache iso, MapDimensionCache flat,
+            float zoom, float targetZoom, int sky, @Nullable IsoDimensionCache iso, MapDimensionCache flat,
             @Nullable Level level, double density, float desired) {
         long now = System.nanoTime();
         double sx = width / (double) zoom, sy = height / (double) zoom;
@@ -470,7 +470,7 @@ public final class IsoOverview implements AutoCloseable {
             this.requested = null;
         }
         boolean covered = this.index != null && this.index.view.covers(view);
-        var lookup = IsoTileBaker.lookup(iso, flat, level);
+        var lookup = this.owner.lookup(iso, flat, level);
         if (this.pending == null && (this.index == null || !this.index.view.covers(target))) {
             this.prepare(target.expand(), iso, flat, lookup.minY(), lookup.maxY());
         }

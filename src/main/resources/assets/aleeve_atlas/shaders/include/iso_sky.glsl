@@ -1,6 +1,13 @@
 // 每个四边形上的太阳角度和色温一致，只在顶点阶段计算。
 // ambient.w 为夜间去饱和系数，direct.w 的符号区分东西。
 void isoSky(int sky, out vec4 ambient, out vec4 direct, out vec4 shadow) {
+    // 与 IsoLighting.CAVE / NETHER 对应。地下没有移动的太阳，局部光照来自实际传播的方块光。
+    if (sky == 0x3F00 || sky == 0x3F01) {
+        ambient = sky == 0x3F01 ? vec4(0.85, 0.67, 0.68, 0.30) : vec4(0.64, 0.74, 0.88, 0.12);
+        direct = vec4(0.0, 0.0, 0.0, 2.0);
+        shadow = vec4(0.02, 0.02, 1.0, 5.0);
+        return;
+    }
     float elevation = float(sky & 255) / 255.0;
     float day = float((sky >> 8) & 63) / 63.0;
     float warm = 1.0 - smoothstep(0.12, 0.55, elevation);
