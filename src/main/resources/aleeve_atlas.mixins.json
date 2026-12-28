@@ -8,7 +8,8 @@
     "ClientLevelMixin",
     "ClientChunkCacheMixin",
     "ClientPacketListenerMixin",
-    "GlCommandEncoderMixin"
+    "GlCommandEncoderMixin",
+    "GuiRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

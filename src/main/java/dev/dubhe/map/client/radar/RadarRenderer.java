@@ -10,6 +10,7 @@ import dev.dubhe.map.config.ConfigBounds;
 import dev.dubhe.map.config.NonTeamVisibility;
 import dev.dubhe.map.config.RadarDotShape;
 import dev.dubhe.map.config.RadarDisplayMode;
+import dev.dubhe.map.config.RadarIconStyle;
 import dev.dubhe.map.map.MapPalette;
 import dev.dubhe.map.sync.ClientPlayerPositions;
 import dev.dubhe.map.team.TeamProviders;
@@ -19,9 +20,11 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.SpawnEggItem;
@@ -43,17 +46,14 @@ import java.util.function.Supplier;
 public final class RadarRenderer {
     /// 玩家头像尺寸（GUI 像素）。
     private static final int HEAD_SIZE = 6;
-    private static final int ICON_SIZE = 8;
-    private static final float ICON_SCALE = 0.5F;
+    private static final int EGG_SIZE = 8;
+    private static final int MODEL_SIZE = 12;
     /// 掉落物合并粒度（像素），同格内只绘制一个圆点。
     private static final double ITEM_MERGE_PIXELS = 4.0;
     /// 相差 12 格时，标记的不透明度降至上下限的中点。
     private static final double HALF_FADE_HEIGHT = 12.0;
     private static final float NEAR_ALPHA = 0.88F;
     private static final float FAR_ALPHA = 0.16F;
-    /// 皮肤未就绪时的占位纹理。
-    private static final Identifier DEFAULT_SKIN_TEXTURE =
-            Identifier.withDefaultNamespace("textures/entity/player/wide/steve.png");
 
     private RadarRenderer() {
     }
@@ -101,7 +101,14 @@ public final class RadarRenderer {
     public static void renderOnWorldMap(GuiGraphics graphics, AtlasClientConfig config,
             Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
             float pixelsPerChunk, int viewWidth, int viewHeight, boolean isometric) {
-        double centerV = isometric ? dev.dubhe.map.iso.IsoProjection.v(64.0, centerZ) : centerZ;
+        renderOnWorldMap(graphics, config, minecraft, viewedDimension, centerX, centerZ,
+                pixelsPerChunk, viewWidth, viewHeight, isometric, 64.0);
+    }
+
+    public static void renderOnWorldMap(GuiGraphics graphics, AtlasClientConfig config,
+            Minecraft minecraft, ResourceKey<Level> viewedDimension, double centerX, double centerZ,
+            float pixelsPerChunk, int viewWidth, int viewHeight, boolean isometric, double referenceY) {
+        double centerV = isometric ? dev.dubhe.map.iso.IsoProjection.v(referenceY, centerZ) : centerZ;
         renderMarkers(graphics, config, minecraft, viewedDimension, new MarkerProjection() {
             @Override
             public double[] project(Vec3 position) {
@@ -130,6 +137,10 @@ public final class RadarRenderer {
         }
         boolean sameDimension = targetDimension.equals(level.dimension());
         boolean playerListDown = playerListHeld(minecraft);
+        boolean modelMobs = config.radar.iconStyle == RadarIconStyle.MODEL;
+        int guiScale = Math.max(1, minecraft.getWindow().getGuiScale());
+        int borderPixels = Math.max(1, guiScale / 2);
+        double headMargin = Math.sqrt(2.0) * (HEAD_SIZE / 2.0 + (double) borderPixels / guiScale) + 1.0;
         Set<Long> itemDots = new HashSet<>();
         int maxDistance = AtlasSession.maxRadarDistance();
         double maxDistanceSq = (double) maxDistance * maxDistance;
@@ -168,7 +179,7 @@ public final class RadarRenderer {
                 boolean expandAllIcons = mode == RadarDisplayMode.ICON
                         || (mode == RadarDisplayMode.HYBRID && playerListDown);
                 boolean showNames = resolved.nameDisplay().visible(playerListDown);
-                int dotSize = resolved.dotSize();
+                int dotSize = category.dotDiameter(resolved.dotSize());
                 RadarDotShape dotShape = resolved.dotShape();
 
                 float opacity = 1.0F;
@@ -195,16 +206,19 @@ public final class RadarRenderer {
                 boolean drawHead = opacity >= 1.0F && category == RadarCategory.PLAYER
                         && shouldDrawPlayerHead(mode, playerListDown);
                 boolean drawIcon = opacity >= 1.0F && expandAllIcons
-                        && category != RadarCategory.ITEM;
-                double margin = drawHead ? Math.sqrt(2.0) * HEAD_SIZE / 2.0 + 1.0
-                        : drawIcon ? Math.sqrt(2.0) * ICON_SIZE / 2.0 + 1.0 : (dotSize + 2) / 2.0 + 1.0;
+                        && category != RadarCategory.ITEM && category != RadarCategory.PLAYER;
+                // 载具、展示框和盔甲架等不依赖刷怪蛋；展开时始终显示其模型。
+                boolean modelIcons = modelMobs || category == RadarCategory.MISC;
+                int iconSize = modelIcons ? MODEL_SIZE : EGG_SIZE;
+                double margin = drawHead ? headMargin
+                        : drawIcon ? Math.sqrt(2.0) * iconSize / 2.0 + 1.0 : (dotSize + 2) / 2.0 + 1.0;
                 if (!projection.contains(screenX, screenY, margin)) {
                     continue;
                 }
                 // 头像和物品图标没有透明度参数，渐隐阶段改用圆点保持同样的衰减规则。
                 if (drawHead) {
-                    drawPlayerHead(graphics, entity, screenX, screenY);
-                } else if (!(drawIcon && drawEntityIcon(graphics, entity, screenX, screenY))) {
+                    drawPlayerHead(graphics, entity, screenX, screenY, guiScale, borderPixels);
+                } else if (!drawIcon || !drawEntityIcon(graphics, entity.getType(), screenX, screenY, modelIcons)) {
                     if (category == RadarCategory.ITEM
                             && !itemDots.add(packScreen(screenX, screenY))) {
                         continue;
@@ -343,17 +357,19 @@ public final class RadarRenderer {
         }
     }
 
-    /// 生物图标：用刷怪蛋物品图标表示实体类型；无对应刷怪蛋时返回 false 由调用方回退圆点。
-    private static boolean drawEntityIcon(GuiGraphics graphics, Entity entity, double screenX,
-            double screenZ) {
-        SpawnEggItem egg =
-                SpawnEggItem.byId(entity.getType());
+    /// 模型等待烘焙、渲染器不兼容或没有对应刷怪蛋时，仍保留该实体的雷达点。
+    private static boolean drawEntityIcon(GuiGraphics graphics, EntityType<?> type, double screenX,
+            double screenZ, boolean modelIcons) {
+        if (modelIcons) {
+            return RadarModelIcons.draw(graphics, type, screenX, screenZ, MODEL_SIZE);
+        }
+        SpawnEggItem egg = SpawnEggItem.byId(type);
         if (egg == null) {
             return false;
         }
         graphics.pose().pushMatrix();
         graphics.pose().translate((float) screenX, (float) screenZ);
-        graphics.pose().scale(ICON_SCALE, ICON_SCALE);
+        graphics.pose().scale(EGG_SIZE / 16.0F, EGG_SIZE / 16.0F);
         graphics.renderItem(new ItemStack(egg), -8, -8);
         graphics.pose().popMatrix();
         return true;
@@ -367,33 +383,33 @@ public final class RadarRenderer {
                 || (mode == RadarDisplayMode.HYBRID && playerListDown);
     }
 
-    /// 玩家皮肤头像：基础层 + 帽子层。
-    ///
-    /// 远端皮肤尚未完成异步加载时回退到默认 Steven/Alex 占位纹理，
-    /// 避免绘制空白或抛错。
+    /// 玩家头像按黑边、皮肤、帽子层的顺序绘制。
     private static void drawPlayerHead(GuiGraphics graphics, Entity entity, double screenX,
-            double screenZ) {
-        if (!(entity instanceof AbstractClientPlayer player)) {
-            return;
-        }
-        Identifier skinTexture = resolveSkinTexture(player);
+            double screenZ, int guiScale, int borderPixels) {
+        Identifier skinTexture = resolveSkinTexture(entity);
         graphics.pose().pushMatrix();
         graphics.pose().translate((float) (screenX - HEAD_SIZE / 2.0),
                 (float) (screenZ - HEAD_SIZE / 2.0));
+        // 按物理像素绘制细边，在较大的 GUI 缩放下也不会挤占头像。
+        graphics.pose().scale(1.0F / guiScale);
+        int size = HEAD_SIZE * guiScale;
+        graphics.fill(-borderPixels, -borderPixels, size + borderPixels, size + borderPixels, 0xFF000000);
         // 玩家皮肤纹理中头部正面区域为 (8, 8, 8, 8)，帽子层为 (40, 8, 8, 8)。
         graphics.blit(RenderPipelines.GUI_TEXTURED, skinTexture, 0, 0, 8.0F, 8.0F,
-                HEAD_SIZE, HEAD_SIZE, 8, 8, 64, 64);
+                size, size, 8, 8, 64, 64);
         graphics.blit(RenderPipelines.GUI_TEXTURED, skinTexture, 0, 0, 40.0F, 8.0F,
-                HEAD_SIZE, HEAD_SIZE, 8, 8, 64, 64);
+                size, size, 8, 8, 64, 64);
         graphics.pose().popMatrix();
     }
 
     /// 解析皮肤纹理；纹理不可用时返回默认皮肤。
-    private static Identifier resolveSkinTexture(AbstractClientPlayer player) {
-        var texture = player.getSkin().body();
-        if (texture != null && texture.texturePath() != null) {
-            return texture.texturePath();
+    private static Identifier resolveSkinTexture(Entity entity) {
+        if (entity instanceof AbstractClientPlayer player) {
+            var texture = player.getSkin().body();
+            if (texture != null && texture.texturePath() != null) {
+                return texture.texturePath();
+            }
         }
-        return DEFAULT_SKIN_TEXTURE;
+        return DefaultPlayerSkin.get(entity.getUUID()).body().texturePath();
     }
 }
