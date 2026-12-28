@@ -91,7 +91,8 @@ public final class ClientMapManager {
     private static ClientLevel lightingLevel;
     private static boolean mappingCaves;
 
-    public record ViewCache(MapDimensionCache cache, boolean caveView) {
+    public record ViewCache(MapDimensionCache cache, MapSlice slice) {
+        public boolean caveView() { return this.slice.cave(); }
     }
 
     private final MapTexture texture = new MapTexture(AleeveAtlas.id("minimap"));
@@ -104,9 +105,11 @@ public final class ClientMapManager {
     private final Set<ResourceKey<Level>> knownDimensions = new LinkedHashSet<>();
     /// 洞穴分层缓存：与地表缓存并行存在，切回地表时立即恢复。
     private MapDimensionCache caveCache;
+    // 楼梯、矮洞口经常跨越相邻的 16 格区间。保留刚离开的层，避免每次往返同步写盘再解压。
+    private MapDimensionCache previousCaveCache;
     private String currentServerKey;
     private ResourceKey<Level> currentDimension;
-    private MapColorScheme colorScheme = MapColorScheme.VANILLA;
+    private MapColorScheme colorScheme = MapColorScheme.TERRAIN;
     private boolean textureRegistered;
     private boolean loggedFirstSample;
     private MapSlice displaySlice = MapSlice.SURFACE;
@@ -117,14 +120,9 @@ public final class ClientMapManager {
 
     public MapSlice displaySlice() { return this.displaySlice; }
 
-    /// 当前地图是否处于 2.5D 渲染模式（开启 2.5D、非洞穴模式，且未位于下界等带天花板维度的顶棚下方）。
+    /// 玩家选择投影，顶棚只决定使用哪一层数据。
     public boolean is25DActive() {
-        if (!AtlasClientConfigs.CONFIG.map.enable25D || this.displaySlice.cave()) {
-            return false;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        return minecraft.level == null || minecraft.player == null
-                || !CaveMode.isUnderDimensionCeiling(minecraft.level, minecraft.player.blockPosition());
+        return AtlasClientConfigs.CONFIG.map.enable25D;
     }
 
     public IsoTileManager isoTiles() {
@@ -141,11 +139,10 @@ public final class ClientMapManager {
     }
 
     public void invalidateIsoChunk(String dimensionId, int chunkX, int chunkZ, int minY, int maxY) {
-        String suffix = "/" + dimensionId;
-        if (this.isoTiles.activeDimensionKey().endsWith(suffix)) {
+        if (this.isoTiles.displaysSurface(dimensionId)) {
             this.isoTiles.invalidateChunk(chunkX, chunkZ, minY, maxY);
         }
-        if (this.crossDimIsoTiles.activeDimensionKey().endsWith(suffix)) {
+        if (this.crossDimIsoTiles.displaysSurface(dimensionId)) {
             this.crossDimIsoTiles.invalidateChunk(chunkX, chunkZ, minY, maxY);
         }
     }
@@ -159,10 +156,10 @@ public final class ClientMapManager {
     public ViewCache viewCacheFor(ResourceKey<Level> dimension) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || dimension == null) {
-            return new ViewCache(null, false);
+            return new ViewCache(null, MapSlice.SURFACE);
         }
         if (dimension.equals(minecraft.level.dimension())) {
-            return new ViewCache(this.displayCache(), this.displaySlice.cave());
+            return new ViewCache(this.displayCache(), this.displaySlice);
         }
         String serverKey = serverKey(minecraft);
         MapDimensionCache surface = this.cacheFor(minecraft, serverKey, dimension);
@@ -175,9 +172,9 @@ public final class ClientMapManager {
                 || !hasSurface)) {
             String key = serverKey + "/" + dimension.location() + "/full";
             return new ViewCache(this.externalCaveCaches.computeIfAbsent(key,
-                    ignored -> new MapDimensionCache(fullCaveDir)), true);
+                    ignored -> new MapDimensionCache(fullCaveDir)), MapSlice.FULL_CAVE);
         }
-        return new ViewCache(surface, false);
+        return new ViewCache(surface, MapSlice.SURFACE);
     }
 
     public Set<ResourceKey<Level>> cachedDimensions() {
@@ -281,6 +278,12 @@ public final class ClientMapManager {
             if (this.caveCache != null) {
                 this.caveCache.flush();
             }
+            if (this.previousCaveCache != null) {
+                this.previousCaveCache.flush();
+                this.previousCaveCache = null;
+            }
+            this.externalCaveCaches.remove(serverKey + "/" + level.dimension().location() + "/full");
+            this.crossDimIsoTiles.clearAll();
             this.currentServerKey = serverKey;
             this.currentDimension = level.dimension();
             DIRTY_SURFACE_CHUNKS.clear();
@@ -290,18 +293,23 @@ public final class ClientMapManager {
             this.displaySlice = MapSlice.SURFACE;
             this.caveTracker.reset();
             this.texture.clearAll();
-            this.isoTiles.switchDimension(serverKey + "/" + level.dimension().location());
+            this.isoTiles.clearAll();
         }
 
         final ChunkPos center = minecraft.player.chunkPosition();
         MapSlice nextSlice = this.caveTracker.update(CaveMode.detect(level,
                 minecraft.player.blockPosition(), AtlasClientConfigs.CONFIG.caves), ++this.mappingTicks);
         boolean sliceChanged = !nextSlice.equals(this.displaySlice);
-        boolean layerChanged = !nextSlice.cacheLayer().equals(this.displaySlice.cacheLayer());
+        boolean layerChanged = !nextSlice.sameLayer(this.displaySlice);
         if (layerChanged || nextSlice.cave() && this.caveCache == null) {
-            if (this.caveCache != null) this.caveCache.flush();
-            this.caveCache = nextSlice.cave()
+            MapDimensionCache next = nextSlice.cave()
                     ? this.caveCacheFor(minecraft, serverKey, level.dimension(), nextSlice) : null;
+            if (this.previousCaveCache == next) this.previousCaveCache = null;
+            if (this.caveCache != null) {
+                if (this.previousCaveCache != null) this.previousCaveCache.flush();
+                this.previousCaveCache = this.caveCache;
+            }
+            this.caveCache = next;
             this.texture.clearAll();
         }
         this.displaySlice = nextSlice;
@@ -322,6 +330,10 @@ public final class ClientMapManager {
             this.texture.centerOn(minecraft.player.getX(), minecraft.player.getZ());
         }
         MapDimensionCache activeCache = caveMode ? this.caveCache : cache;
+        int focus = caveMode && (active25D || !nextSlice.fullCave()) ? minecraft.player.getBlockY() : Integer.MAX_VALUE;
+        if (active25D) {
+            this.isoTiles.switchLayer(serverKey + "/" + level.dimension().location(), nextSlice);
+        }
 
         // 方块变更后保留受影响区块的旧图像，直到新的采样成功完成。
         // 主线程直接查询当前范围，避免每 tick 复制全部历史标记。
@@ -339,6 +351,8 @@ public final class ClientMapManager {
             if (!activeCache.prepare(chunkX, chunkZ)) continue;
             Optional<ChunkMapData> existing = activeCache.get(chunkX, chunkZ);
             boolean reuse = existing.isPresent() && existing.get().slice().equals(nextSlice)
+                    && !existing.get().needsGrassResample()
+                    && existing.get().caveFocus() == focus
                     && !dirtyChunks.contains(chunkKey);
             if (reuse && !relight.contains(chunkKey)) {
                 dev.dubhe.map.client.structure.ClientStructures.sampled(chunkX, chunkZ);
@@ -352,7 +366,7 @@ public final class ClientMapManager {
             }
             if (reuse && level.getChunkSource().getChunkNow(chunkX, chunkZ) == null) continue;
             ChunkMapData sampledData = reuse ? existing.get().refreshLighting(level)
-                    : ChunkMapSampler.sample(level, new ChunkPos(chunkX, chunkZ), nextSlice);
+                    : ChunkMapSampler.sample(level, new ChunkPos(chunkX, chunkZ), nextSlice, focus);
             if (sampledData == null) {
                 continue;
             }
@@ -366,6 +380,10 @@ public final class ClientMapManager {
             // 分层数据写入独立缓存，不污染地表地图。
             if (caveMode) {
                 this.caveCache.put(sampledData);
+                // 先发布采样，再使空瓦片失效。未变的空列不触发重烘焙。
+                if (existing.isEmpty() || !sampledData.sameCaveView(existing.get(), this.depthShading)) {
+                    this.isoTiles.invalidateCave(sampledData, existing.orElse(null));
+                }
             } else {
                 cache.put(sampledData);
             }
@@ -416,13 +434,12 @@ public final class ClientMapManager {
                             shell.floorY() & ~15, shell.maxY());
                 }
             }
-            if (active25D) {
-                this.isoTiles.switchDimension(serverKey + "/" + level.dimension().location());
-                this.isoTiles.updateMinimap(
-                        IsoProjection.u(minecraft.player.getX()),
-                        IsoProjection.v(minecraft.player.getY(), minecraft.player.getZ()),
-                        isoCache, cache, level);
-            }
+        }
+        if (active25D) {
+            this.isoTiles.updateMinimap(
+                    IsoProjection.u(minecraft.player.getX()),
+                    IsoProjection.v(minecraft.player.getY(), minecraft.player.getZ()),
+                    caveMode ? null : isoCache, activeCache, level);
         }
 
         // 合并本 tick 的像素改动，只上传一次纹理。
@@ -513,6 +530,7 @@ public final class ClientMapManager {
         }
         List<MapDimensionCache> mapCaches = new ArrayList<>(this.caches.values());
         mapCaches.addAll(this.externalCaveCaches.values());
+        if (this.previousCaveCache != null) mapCaches.add(this.previousCaveCache);
         if (this.caveCache != null) {
             mapCaches.add(this.caveCache);
         }
@@ -534,6 +552,7 @@ public final class ClientMapManager {
     }
 
     public void flush() {
+        if (this.previousCaveCache != null) this.previousCaveCache.flush();
         for (MapDimensionCache cache : this.caches.values()) {
             cache.flush();
         }
@@ -550,6 +569,10 @@ public final class ClientMapManager {
     }
 
     public void clear() {
+        if (this.previousCaveCache != null) {
+            this.previousCaveCache.flush();
+            this.previousCaveCache = null;
+        }
         if (this.caveCache != null) {
             this.caveCache.flush();
             this.caveCache = null;
@@ -601,6 +624,9 @@ public final class ClientMapManager {
             ResourceKey<Level> dimension, MapSlice slice) {
         Path base = AtlasPaths.dimensionDir(gameDir(minecraft), serverKey, dimension.location());
         Path caveBase = base.resolve("caves").resolve(slice.cacheLayer());
+        if (this.previousCaveCache != null && caveBase.equals(this.previousCaveCache.dimensionDir())) {
+            return this.previousCaveCache;
+        }
         return new MapDimensionCache(caveBase);
     }
 

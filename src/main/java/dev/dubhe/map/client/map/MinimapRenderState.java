@@ -23,27 +23,21 @@ record MinimapRenderState(ResourceLocation mapTextureId, ResourceLocation frameT
         boolean circular, int style, int borderColor, int sky) {
     private static final ResourceLocation WINDOW = ResourceLocation.withDefaultNamespace("textures/gui/advancements/window.png");
 
-    MinimapRenderState(ResourceLocation mapTextureId, ResourceLocation frameTextureId,
-            MinimapLayout layout, Matrix3x2fc terrainUv, float brightness,
-            boolean circular, int style, int borderColor) {
-        this(mapTextureId, frameTextureId, layout, terrainUv, brightness, circular, style, borderColor,
-                IsoLighting.FLAT_MAP);
-    }
-
     static MinimapRenderState create(MapTexture texture,
             MinimapLayout layout, AtlasClientConfig.Minimap config, boolean circular,
-            float rotationDegrees, float brightness) {
+            float rotationDegrees, float brightness, int sky) {
         ResourceLocation frameId = config.borderStyle == MinimapBorderStyle.VANILLA ? WINDOW : texture.textureId();
         var uv = terrainUv(texture.uvStartX(layout.centerWorldX(), 0),
                 texture.uvStartZ(layout.centerWorldZ(), 0), layout.coveredBlocks(), rotationDegrees);
         int style = styleCode(config);
         int color = borderColor(config);
-        return new MinimapRenderState(texture.textureId(), frameId, layout, uv, brightness, circular, style, color);
+        // 天光占 15 位，取反后以负数标识 2D 纹理，保留全部昼夜和洞穴参数。
+        return new MinimapRenderState(texture.textureId(), frameId, layout, uv, brightness, circular, style, color, ~sky);
     }
 
     /// 2.5D 模式小地图绘制状态：强制固定北向（旋转角为 0），复用同一套圆/方遮罩与边框管线。
     static MinimapRenderState createIso(dev.dubhe.map.client.iso.IsoMinimapTexture texture, MinimapLayout layout,
-            AtlasClientConfig.Minimap config, boolean circular, float brightness) {
+            AtlasClientConfig.Minimap config, boolean circular, float brightness, int sky, float opacity) {
         ResourceLocation frameId = config.borderStyle == MinimapBorderStyle.VANILLA ? WINDOW : texture.textureId();
         double centerU = dev.dubhe.map.iso.IsoProjection.u(layout.centerWorldX());
         double centerV = dev.dubhe.map.iso.IsoProjection.v(layout.centerWorldY(), layout.centerWorldZ());
@@ -52,10 +46,9 @@ record MinimapRenderState(ResourceLocation mapTextureId, ResourceLocation frameT
                 .translation((float) (texture.uvCenterX(centerU) / dev.dubhe.map.client.iso.IsoMinimapTexture.PIXELS),
                         (float) (texture.uvCenterY(centerV) / dev.dubhe.map.client.iso.IsoMinimapTexture.PIXELS))
                 .scale((float) (coveredPixels / (2.0 * dev.dubhe.map.client.iso.IsoMinimapTexture.PIXELS)));
-        int style = styleCode(config);
+        int style = styleCode(config) | (Math.round((1.0F - opacity) * 255.0F) << 2);
         int color = borderColor(config);
-        return new MinimapRenderState(texture.textureId(), frameId, layout, uv, brightness, circular, style, color,
-                IsoLighting.current(Minecraft.getInstance()));
+        return new MinimapRenderState(texture.textureId(), frameId, layout, uv, brightness, circular, style, color, sky);
     }
 
     private static int styleCode(AtlasClientConfig.Minimap config) {
@@ -86,7 +79,7 @@ record MinimapRenderState(ResourceLocation mapTextureId, ResourceLocation frameT
             var textures = Minecraft.getInstance().getTextureManager();
             int mapTex = textures.getTexture(this.mapTextureId).getId();
             var frameTexture = textures.getTexture(this.frameTextureId);
-            if (this.style == 1) {
+            if ((this.style & 3) == 1) {
                 frameTexture.setFilter(true, false);
             }
             int frameTex = frameTexture.getId();
@@ -122,8 +115,10 @@ record MinimapRenderState(ResourceLocation mapTextureId, ResourceLocation frameT
         Vector2f uv = terrainUv.transformPosition(dx, dy, new Vector2f());
         int x = dx < 0 ? layout.x() : layout.x() + size;
         int y = dy < 0 ? layout.y() : layout.y() + size;
-        int brightnessByte = Math.round(Math.clamp(brightness, 0.0F, 1.0F) * 255.0F);
-        int packedFlags = (style << 1) | (circular ? 1 : 0) | (brightnessByte << 3);
+        int styleBits = style & 3;
+        int brightness6 = Math.round(Math.clamp(brightness, 0.0F, 1.0F) * 63.0F);
+        int fade6 = Math.round(((style >>> 2) & 255) * 63.0F / 255.0F);
+        int packedFlags = (circular ? 1 : 0) | (styleBits << 1) | (brightness6 << 3) | (fade6 << 9);
         float packedBorder = (float) Math.clamp((layout.borderWidth() * 4.0 + 0.5) / 127.0, 0.0, 1.0);
         vertices.addVertex(pose, x, y, 0.0F)
                 .setColor(borderColor).setUv(uv.x, uv.y)

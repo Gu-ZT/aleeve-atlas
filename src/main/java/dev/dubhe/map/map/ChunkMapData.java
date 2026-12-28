@@ -13,6 +13,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.material.MapColor;
 import org.jspecify.annotations.Nullable;
 
@@ -35,12 +37,26 @@ public final class ChunkMapData {
     private final int[] stateIndices;
     private final int[] heights;
     private byte @Nullable [] blockLight;
+    // 洞穴薄壳。低两位为地板下连续实心厚度，4..7 为天光，8 位以上为近地灯具色板索引。
+    private int @Nullable [] caveProfile;
     private volatile int @Nullable [] vanillaColors;
+    private @Nullable ChunkMapData grassFallback;
     private long version;
     private MapSlice slice = MapSlice.SURFACE;
+    private int caveFocus = Integer.MAX_VALUE;
 
     public MapSlice slice() { return this.slice; }
     public void setSlice(MapSlice slice) { this.slice = slice; }
+    public int caveFocus() { return this.caveFocus; }
+    void setCaveFocus(int y) { this.caveFocus = y; }
+
+    public boolean needsGrassResample() {
+        return this.grassFallback != null;
+    }
+
+    ChunkMapData renderView() {
+        return this.grassFallback == null ? this : this.grassFallback;
+    }
 
     public ChunkMapData(int chunkX, int chunkZ) {
         this(chunkX, chunkZ, new ArrayList<>(), new int[PIXELS], new int[PIXELS], 0L);
@@ -83,6 +99,10 @@ public final class ChunkMapData {
         return this.palette.get(this.stateIndices[localZ * SIZE + localX]);
     }
 
+    int paletteIndexAt(int index) {
+        return this.stateIndices[index];
+    }
+
     /// 只有实际绘制 2D 原版配色时才生成，按色板项复用，避免每个像素都重新混色。
     int vanillaColorAt(int x, int z, MapColor.Brightness brightness) {
         int[] colors = this.vanillaColors;
@@ -105,9 +125,39 @@ public final class ChunkMapData {
         return this.blockLight == null ? 0 : this.blockLight[z * SIZE + x] & 15;
     }
 
+    public boolean sameCaveView(ChunkMapData other, boolean shadeDepth) {
+        if (this.isEmpty() && other.isEmpty()) return true;
+        return this.caveFocus == other.caveFocus && this.slice.topY() == other.slice.topY()
+                && (!shadeDepth || this.slice.depth() == other.slice.depth())
+                && this.palette.equals(other.palette)
+                && Arrays.equals(this.stateIndices, other.stateIndices) && Arrays.equals(this.heights, other.heights)
+                && Arrays.equals(this.blockLight, other.blockLight) && Arrays.equals(this.caveProfile, other.caveProfile);
+    }
+
+    void setCaveProfile(int x, int z, int thickness, BlockState lamp) {
+        if (this.caveProfile == null) this.caveProfile = new int[PIXELS];
+        int index = lamp.isAir() ? 0 : this.paletteIndex(PixelState.of(lamp));
+        this.caveProfile[z * SIZE + x] = (index << 8) | thickness;
+    }
+
+    public int caveThickness(int x, int z) {
+        return this.caveProfile == null ? 0 : this.caveProfile[z * SIZE + x] & 3;
+    }
+
+    public int caveSky(int x, int z) {
+        return this.caveProfile == null ? 0 : (this.caveProfile[z * SIZE + x] >> 4) & 15;
+    }
+
+    public BlockState caveLamp(int x, int z) {
+        int id = this.caveProfile == null ? 0 : this.caveProfile[z * SIZE + x] >>> 8;
+        return id == 0 ? Blocks.AIR.defaultBlockState() : this.palette.get(id).state();
+    }
+
     /// 只在有光的区块分配亮度数组。光照包可能晚于地形到达，更新时保留原地表和洞穴切片。
     public ChunkMapData refreshLighting(Level level) {
         var source = level.getLightEngine().getLayerListener(LightLayer.BLOCK);
+        var sky = level.getLightEngine().getLayerListener(LightLayer.SKY);
+        int[] profile = this.caveProfile == null ? null : this.caveProfile.clone();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         byte[] values = null;
         for (int i = 0; i < PIXELS; i++) {
@@ -115,6 +165,7 @@ public final class ChunkMapData {
             int y = this.heights[i];
             pos.set((this.chunkX << 4) + (i & 15), y + 1, (this.chunkZ << 4) + (i >> 4));
             int light = source.getLightValue(pos);
+            if (profile != null) profile[i] = (profile[i] & ~0xF0) | (sky.getLightValue(pos) << 4);
             var state = this.palette.get(this.stateIndices[i]).state();
             if (!state.isSolidRender() || state.getLightEmission() > 0) {
                 light = Math.max(light, source.getLightValue(pos.setY(y)));
@@ -124,12 +175,15 @@ public final class ChunkMapData {
                 values[i] = (byte) light;
             }
         }
-        if (Arrays.equals(values, this.blockLight)) return this;
+        if (Arrays.equals(values, this.blockLight) && Arrays.equals(profile, this.caveProfile)) return this;
         ChunkMapData copy = new ChunkMapData(this.chunkX, this.chunkZ, this.palette,
                 this.stateIndices, this.heights, this.version);
         copy.slice = this.slice;
+        copy.caveFocus = this.caveFocus;
         copy.vanillaColors = this.vanillaColors;
         copy.blockLight = values;
+        copy.caveProfile = profile;
+        if (this.needsGrassResample()) copy.prepareGrassFallback();
         return copy;
     }
 
@@ -143,15 +197,19 @@ public final class ChunkMapData {
 
     /// 写入一列采样结果；相同状态复用同一个色板索引。
     public void setPixel(int localX, int localZ, PixelState state, int height) {
+        int index = localZ * SIZE + localX;
+        this.stateIndices[index] = this.paletteIndex(state);
+        this.heights[index] = height;
+    }
+
+    private int paletteIndex(PixelState state) {
         int paletteIndex = this.palette.indexOf(state);
         if (paletteIndex < 0) {
             paletteIndex = this.palette.size();
             this.palette.add(state);
             this.vanillaColors = null;
         }
-        int index = localZ * SIZE + localX;
-        this.stateIndices[index] = paletteIndex;
-        this.heights[index] = height;
+        return paletteIndex;
     }
 
     public boolean isEmpty() {
@@ -163,6 +221,22 @@ public final class ChunkMapData {
         return true;
     }
 
+    /// 空列高度只是采样下界，不能扩展投影范围。全空区块以 bottom > top 表示。
+    public record HeightRange(int bottom, int top) {
+        public boolean empty() { return this.bottom > this.top; }
+    }
+
+    public HeightRange visibleHeights() {
+        int bottom = Integer.MAX_VALUE;
+        int top = Integer.MIN_VALUE;
+        for (int i = 0; i < PIXELS; i++) {
+            if (this.stateIndices[i] == 0) continue;
+            bottom = Math.min(bottom, this.heights[i]);
+            top = Math.max(top, this.heights[i]);
+        }
+        return new HeightRange(bottom, top);
+    }
+
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putInt("f", FORMAT);
@@ -172,6 +246,8 @@ public final class ChunkMapData {
         if (this.slice.cave()) {
             tag.putInt("slice_top", this.slice.topY());
             tag.putInt("slice_depth", this.slice.depth());
+            if (this.caveProfile != null) tag.putIntArray("cut", this.caveProfile);
+            if (this.caveFocus != Integer.MAX_VALUE) tag.putInt("focus", this.caveFocus);
         }
         ListTag paletteTag = new ListTag();
         for (PixelState state : this.palette) {
@@ -212,7 +288,46 @@ public final class ChunkMapData {
         data.blockLight = light.length == PIXELS ? light : null;
         data.slice = top == Integer.MAX_VALUE ? MapSlice.SURFACE : top == Integer.MIN_VALUE ? MapSlice.FULL_CAVE
                 : MapSlice.layered(top, NbtValues.getInt(tag, "slice_depth", 30));
+        if (data.slice.cave()) {
+            data.caveFocus = NbtValues.getInt(tag, "focus", Integer.MAX_VALUE);
+            int[] cut = tag.getIntArray("cut");
+            if (cut.length == PIXELS && Arrays.stream(cut).allMatch(v -> (v >>> 8) < palette.size())) {
+                data.caveProfile = cut;
+            }
+        }
+        data.prepareGrassFallback();
         return data;
+    }
+
+    /// 早期快照把草丛顶端记成地表，且没有保存下方的方块。未重访时仅在绘图副本中
+    /// 按草方块估计颜色和高度。原始快照仍供存盘、队伍同步和交互使用。
+    private void prepareGrassFallback() {
+        List<PixelState> corrected = null;
+        for (int i = 0; i < this.palette.size(); i++) {
+            PixelState pixel = this.palette.get(i);
+            BlockState state = pixel.state();
+            if (!state.is(Blocks.SHORT_GRASS) && !state.is(Blocks.TALL_GRASS)
+                    && !state.is(Blocks.FERN) && !state.is(Blocks.LARGE_FERN)) continue;
+            if (corrected == null) corrected = new ArrayList<>(this.palette);
+            corrected.set(i, new PixelState(Blocks.GRASS_BLOCK.defaultBlockState(), MapColor.GRASS, MapColor.GRASS,
+                    Blocks.AIR.defaultBlockState(), MapColor.NONE, pixel.biomeId(), 0));
+        }
+        if (corrected == null) return;
+        int[] floor = null;
+        for (int i = 0; i < PIXELS; i++) {
+            int index = this.stateIndices[i];
+            PixelState pixel = this.palette.get(index);
+            if (pixel == corrected.get(index)) continue;
+            if (floor == null) floor = this.heights.clone();
+            boolean upper = pixel.state().getValueOrElse(BlockStateProperties.DOUBLE_BLOCK_HALF,
+                    DoubleBlockHalf.LOWER) == DoubleBlockHalf.UPPER;
+            floor[i] -= upper ? 2 : 1;
+        }
+        if (floor == null) return;
+        var view = new ChunkMapData(this.chunkX, this.chunkZ, corrected, this.stateIndices, floor, this.version);
+        view.slice = this.slice;
+        view.blockLight = this.blockLight;
+        this.grassFallback = view;
     }
 
     private static int[] checkedPixels(int[] values) {

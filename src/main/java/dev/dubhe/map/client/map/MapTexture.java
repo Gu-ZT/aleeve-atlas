@@ -9,8 +9,8 @@ import dev.dubhe.map.map.ChunkMapData;
 import dev.dubhe.map.map.MapPalette;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.material.MapColor;
@@ -46,14 +46,17 @@ public final class MapTexture {
     private final NativeImage image;
     /// 以区块坐标索引的已采样数据。
     private final Long2ObjectOpenHashMap<ChunkMapData> source = new Long2ObjectOpenHashMap<>();
-    /// 已绘制区块的数据版本，用于跳过未变更区块的重绘。
-    private final Long2LongOpenHashMap drawnVersions = new Long2LongOpenHashMap();
+    private final ChunkColorizer colorizer = new ChunkColorizer();
+    private final Long2LongOpenHashMap versions = new Long2LongOpenHashMap();
+    private final LongOpenHashSet pending = new LongOpenHashSet();
+    // 只缓存覆盖窗口附近的着色结果。移动时复用已绘制区块，不重复计算地形光照。
+    private final Long2ObjectOpenHashMap<int[]> tiles = new Long2ObjectOpenHashMap<>();
     /// 纹理左上角对应的世界像素坐标。
     private int originPixelX;
     private int originPixelZ;
     private boolean initialized;
     private boolean centered;
-    private MapColorScheme colorScheme = MapColorScheme.VANILLA;
+    private MapColorScheme colorScheme = MapColorScheme.TERRAIN;
     private boolean caveMode;
     private ImportedMapStore importedStore;
     private long importedRevision = -1;
@@ -113,7 +116,10 @@ public final class MapTexture {
         return worldZ - this.originPixelZ - uvSize / 2.0;
     }
 
-    public void recolor() { this.redrawAll(); }
+    public void recolor() {
+        this.tiles.clear();
+        this.redrawAll();
+    }
 
     /// 配色变更后立即按现有色板重绘，无需重新采样。
     public void setColorScheme(MapColorScheme scheme) {
@@ -121,7 +127,7 @@ public final class MapTexture {
             return;
         }
         this.colorScheme = scheme;
-        this.redrawAll();
+        this.recolor();
     }
 
     /// 放入一个区块数据；仅当数据版本变化时重绘该区块，上传延后到 `flushDirty`。
@@ -130,16 +136,20 @@ public final class MapTexture {
     /// 违反「仅在区块加载或方块变更时重渲染」。
     public void putChunk(ChunkMapData data) {
         long key = ChunkPos.asLong(data.chunkX(), data.chunkZ());
-        long drawnVersion = this.drawnVersions.get(key);
-        this.source.put(key, data);
-        if (!this.initialized || !this.centered) {
-            return;
+        if (this.source.put(key, data) != null && this.versions.get(key) == data.version()) return;
+        this.versions.put(key, data.version());
+        int radius = this.colorScheme == MapColorScheme.TERRAIN ? 1 : 0;
+        for (int z = data.chunkZ() - radius; z <= data.chunkZ() + radius; z++) {
+            for (int x = data.chunkX() - radius; x <= data.chunkX() + radius; x++) {
+                long affected = ChunkPos.asLong(x, z);
+                this.tiles.remove(affected);
+                if (this.source.containsKey(affected)) this.pending.add(affected);
+            }
         }
-        if (drawnVersion == data.version() && this.drawnVersions.containsKey(key)) {
-            return;
-        }
+    }
+
+    private void redrawDirty(ChunkMapData data) {
         this.drawChunk(data);
-        this.drawnVersions.put(key, data.version());
         int x = data.chunkX() * ChunkMapData.SIZE - this.originPixelX;
         int y = data.chunkZ() * ChunkMapData.SIZE - this.originPixelZ;
         if (x >= PIXELS || y >= PIXELS || x + ChunkMapData.SIZE <= 0 || y + ChunkMapData.SIZE <= 0) return;
@@ -152,7 +162,13 @@ public final class MapTexture {
 
     /// 若有脏区块则上传一次纹理（每 tick 末尾调用）。
     public void flushDirty() {
-        if (!this.dirty || !this.initialized || this.resources == null) return;
+        if (!this.initialized || !this.centered || this.resources == null) return;
+        for (var it = this.pending.iterator(); it.hasNext();) {
+            ChunkMapData chunk = this.source.get(it.nextLong());
+            if (chunk != null) this.redrawDirty(chunk);
+        }
+        this.pending.clear();
+        if (!this.dirty) return;
         int w = this.maxDirtyX - this.minDirtyX;
         int h = this.maxDirtyY - this.minDirtyY;
         if (w * h >= PIXELS * PIXELS / 2) {
@@ -221,12 +237,16 @@ public final class MapTexture {
                     || chunkZ < originChunkZ - EVICTION_MARGIN_CHUNKS
                     || chunkZ >= originChunkZ + SLOTS + EVICTION_MARGIN_CHUNKS;
         });
+        this.tiles.keySet().retainAll(this.source.keySet());
+        this.versions.keySet().retainAll(this.source.keySet());
     }
 
     /// 清空全部内容（切换服务器或维度时调用）。
     public void clearAll() {
         this.source.clear();
-        this.drawnVersions.clear();
+        this.versions.clear();
+        this.pending.clear();
+        this.tiles.clear();
         this.centered = false;
         this.fill(this.caveMode ? CAVE_BACKGROUND : MapPalette.TRANSPARENT);
         this.upload();
@@ -242,11 +262,8 @@ public final class MapTexture {
                 this.setPixel(x, z, this.importedColor(x, z));
             }
         }
-        this.drawnVersions.clear();
-        for (ChunkMapData data : this.source.values()) {
-            this.drawChunk(data);
-            this.drawnVersions.put(ChunkPos.asLong(data.chunkX(), data.chunkZ()), data.version());
-        }
+        this.pending.clear();
+        for (ChunkMapData data : this.source.values()) this.drawChunk(data);
         this.upload();
     }
 
@@ -260,9 +277,13 @@ public final class MapTexture {
                 || baseZ + ChunkMapData.SIZE <= 0 || baseZ >= PIXELS) {
             return;
         }
-        var level = Minecraft.getInstance().level;
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        int[] lighting = ChunkColorizer.lighting(data, this.colorScheme);
+        long key = ChunkPos.asLong(data.chunkX(), data.chunkZ());
+        int[] colors = this.tiles.get(key);
+        if (colors == null) {
+            colors = this.colorizer.render(data, this.colorScheme, Minecraft.getInstance().level,
+                    (x, z) -> this.source.get(ChunkPos.asLong(x, z)), 1).clone();
+            this.tiles.put(key, colors);
+        }
         for (int localZ = 0; localZ < ChunkMapData.SIZE; localZ++) {
             int y = baseZ + localZ;
             if (y < 0 || y >= PIXELS) {
@@ -273,9 +294,7 @@ public final class MapTexture {
                 if (x < 0 || x >= PIXELS) {
                     continue;
                 }
-                int shadow = lighting == null ? 0 : lighting[localZ * ChunkMapData.SIZE + localX];
-                int color = ChunkColorizer.colorAt(data, localX, localZ,
-                        this.colorScheme, level, cursor, shadow);
+                int color = colors[localZ * ChunkMapData.SIZE + localX];
                 if (color == 0 && !this.importedMaps.isEmpty()) color = this.importedColor(x, y);
                 this.setPixel(x, y, this.caveMode && color == MapPalette.TRANSPARENT
                         ? CAVE_BACKGROUND : color);
