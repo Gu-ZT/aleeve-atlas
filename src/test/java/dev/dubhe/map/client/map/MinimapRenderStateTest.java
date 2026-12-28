@@ -16,7 +16,7 @@ class MinimapRenderStateTest {
         var state = new MinimapRenderState(TextureSetup.noTexture(), new Matrix3x2f(), null,
                 new ScreenRectangle(12, 7, 129, 129), layout,
                 MinimapRenderState.terrainUv(104, 104, layout.coveredBlocks(), 37),
-                0.75F, true, 0, 0x80123456);
+                0.75F, true, 0, 0x80123456, ~IsoLighting.fromSunAngle(45));
         var pipeline = state.pipeline();
         var format = pipeline.getVertexFormat();
         try (var buffer = ByteBufferBuilder.exactlySized(4 * format.getVertexSize())) {
@@ -35,7 +35,11 @@ class MinimapRenderStateTest {
                     int uv2 = start + format.getOffset(com.mojang.blaze3d.vertex.VertexFormatElement.UV2);
                     int packed = Short.toUnsignedInt(vertices.getShort(uv2));
                     Assertions.assertEquals(1, packed & 7);
-                    Assertions.assertEquals(0.75F, ((packed >> 3) & 255) / 255.0F, 0.01F);
+                    Assertions.assertEquals(0.75F, ((packed >> 3) & 63) / 63.0F, 0.02F);
+                    Assertions.assertEquals(0, (packed >> 9) & 63);
+                    int lighting = vertices.getShort(uv2 + 2);
+                    Assertions.assertTrue(lighting < 0);
+                    Assertions.assertEquals(IsoLighting.fromSunAngle(45), ~lighting);
                     int lineWidth = start + format.getOffset(com.mojang.blaze3d.vertex.VertexFormatElement.LINE_WIDTH);
                     Assertions.assertEquals(4.25F, vertices.getFloat(lineWidth));
                 }

@@ -10,7 +10,7 @@ in vec2 terrainUv;
 in vec2 point;
 flat in vec4 borderColor;
 flat in ivec3 shapeStyle;
-flat in vec3 metrics; // 外半径、边框宽度、地形亮度
+flat in vec4 metrics; // 外半径、边框宽度、地形亮度、切层不透明度
 flat in vec4 ambient;
 flat in vec4 direct;
 flat in vec4 shadow;
@@ -57,8 +57,12 @@ void main() {
         discard;
     }
 
-    vec4 terrain = shapeStyle.z < 0 ? textureLod(Sampler0, terrainUv, 0.0)
+    vec4 terrain = shapeStyle.z < 0 ? flatTerrain(Sampler0, terrainUv, ambient, direct)
                                     : isoTerrain(Sampler0, terrainUv, ambient, direct, shadow);
+    // 未凿开的岩层用暗色衬底隔开，狭窄通道不会淹没在游戏画面中。
+    if (shapeStyle.z >= 0 && direct.w > 1.0 && terrain.a == 0.0) {
+        terrain = vec4(ambient.rgb * (0.125 + 0.065 * inset / metrics.x), 0.96);
+    }
     terrain.rgb *= metrics.z;
     vec4 color = premultiply(terrain);
     if (width > 0.0 && inset < width + aa) {
@@ -74,5 +78,5 @@ void main() {
             color = mix(frame, color, smoothstep(width - aa, width + aa, inset));
         }
     }
-    fragColor = color * coverage * premultiply(ColorModulator);
+    fragColor = color * (coverage * metrics.w) * premultiply(ColorModulator);
 }

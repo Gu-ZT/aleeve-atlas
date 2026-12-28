@@ -67,7 +67,7 @@ public final class MinimapRenderer {
         boolean circular = config.minimap.shape == MinimapShape.CIRCLE;
         LocalPlayer player = minecraft.player;
         boolean isometric = manager.is25DActive() && manager.isoTiles().minimapTexture().ready();
-        // 2.5D 模式下仅提供南向北单视角，强制锁定小地图北向；洞穴切回 2D 后恢复用户配置。
+        // 2.5D 模式下仅提供南向北单视角，地表和地下都锁定北向。
         boolean effectiveLockNorth = isometric || config.minimap.lockNorth;
         // 北向锁定：地图固定北朝上、指示器随视角转；
         // 视角随动：地图绕中心旋转到玩家朝向、指示器固定朝上。
@@ -76,11 +76,23 @@ public final class MinimapRenderer {
         float centerY = y + size / 2.0F;
 
         float brightness = lightBrightness(minecraft, config);
-        graphics.submitGuiElementRenderState(isometric
-                ? MinimapRenderState.createIso(graphics, manager.isoTiles().minimapTexture(), layout,
-                        config.minimap, circular, brightness)
-                : MinimapRenderState.create(graphics, texture, layout,
-                        config.minimap, circular, rotationDegrees, brightness));
+        var dimension = minecraft.level.dimension();
+        int lighting = IsoLighting.forView(minecraft, dimension, manager.displaySlice().cave());
+        if (isometric) {
+            var tiles = manager.isoTiles();
+            float progress = tiles.transition();
+            var previous = tiles.previousMinimap();
+            if (previous != null && progress < 1) {
+                graphics.submitGuiElementRenderState(MinimapRenderState.createIso(graphics, previous, layout,
+                        config.minimap, circular, brightness, IsoLighting.forView(minecraft, dimension, tiles.previousCave()),
+                        1 - progress * progress * progress));
+            }
+            graphics.submitGuiElementRenderState(MinimapRenderState.createIso(graphics, tiles.minimapTexture(), layout,
+                    config.minimap, circular, brightness, lighting, progress));
+        } else {
+            graphics.submitGuiElementRenderState(MinimapRenderState.create(graphics, texture, layout,
+                    config.minimap, circular, rotationDegrees, brightness, lighting));
+        }
 
         // 裁剪必须在旋转前启用，确保方形覆层与屏幕上的边框对齐。
         if (!circular) {
@@ -154,7 +166,7 @@ public final class MinimapRenderer {
     }
 
     /// 当前配置下将绘制多少行信息。
-    private static int countInfoLines(AtlasClientConfig config, Minecraft minecraft) {
+    static int countInfoLines(AtlasClientConfig config, Minecraft minecraft) {
         int lines = 0;
         if (config.minimap.showCoords) {
             lines++;

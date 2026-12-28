@@ -12,6 +12,11 @@ public record MapSlice(int topY, int depth) {
     public boolean cave() { return this.topY != Integer.MAX_VALUE; }
     public boolean fullCave() { return this.topY == Integer.MIN_VALUE; }
 
+    public boolean sameLayer(MapSlice other) {
+        return this.topY == other.topY || (this.cave() && other.cave() && !this.fullCave() && !other.fullCave()
+                && (this.topY >> 4) == (other.topY >> 4));
+    }
+
     public String cacheLayer() {
         return !this.cave() ? "surface" : this.fullCave() ? "full" : "layer_" + Math.floorDiv(this.topY, 16);
     }

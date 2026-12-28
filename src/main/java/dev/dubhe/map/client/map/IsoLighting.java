@@ -1,15 +1,25 @@
 package dev.dubhe.map.client.map;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.level.Level;
 
 /// 两张地图共用的光源参数。仅在提取绘制状态时读取时间，后台瓦片与时刻无关。
 final class IsoLighting {
-    static final int FLAT_MAP = -1;
+    // 满日照且太阳恰好在地平线的编码不会由 fromSunAngle 产生，仍能放入有符号 short。
+    static final int CAVE = 0x3F00;
+    static final int NETHER = 0x3F01;
     private static final int FIXED = fromSunAngle(40.0);
 
     private IsoLighting() {
+    }
+
+    static int forView(Minecraft minecraft, ResourceKey<Level> dimension, boolean cave) {
+        if (cave) return Level.NETHER.equals(dimension) ? NETHER : CAVE;
+        var level = minecraft.level;
+        if (level == null || level.dimension().equals(dimension)) return current(minecraft);
+        return Level.OVERWORLD.equals(dimension) ? remoteOverworld(level) : FIXED;
     }
 
     static int current(Minecraft minecraft) {
@@ -23,10 +33,7 @@ final class IsoLighting {
     }
 
     /// 跨维度浏览主世界时只有同步时钟，不能读取玩家所在维度的天空。
-    static int remote(Level level, boolean overworld) {
-        if (!overworld) {
-            return FIXED;
-        }
+    private static int remoteOverworld(Level level) {
         double phase = Math.floorMod(level.getOverworldClockTime() - 6000L, 24000L) / 24000.0;
         double eased = (1.0 - Math.cos(phase * Math.PI)) * 0.5;
         return fromSunAngle((phase * 2.0 + eased) * 120.0);
