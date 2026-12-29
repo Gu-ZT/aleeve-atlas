@@ -2,7 +2,7 @@
 minecraft = "1.21.11"
 neoForge = "21.11.48"
 modDevGradle = "2.0.148"
-anvillib = "2.0.1+snapshot.761"
+anvillib = "2.0.1+snapshot.787"
 jei = "27.55.0.122"
 ftb = "2111.1.1"
 architectury = "19.0.1"
