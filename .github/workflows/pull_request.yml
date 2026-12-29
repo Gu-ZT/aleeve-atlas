@@ -6,7 +6,9 @@ on:
       - releases/**
       - dev/**
     paths:
+      - .github/workflows/**
       - gradle/scripts/**
+      - gradle/libs.versions.toml
       - src/**
       - build.gradle
       - dependencies.gradle
