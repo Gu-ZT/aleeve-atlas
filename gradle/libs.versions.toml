@@ -2,7 +2,7 @@
 minecraft = "1.21.8"
 neoForge = "21.8.53"
 modDevGradle = "2.0.148"
-anvillib = "2.0.1+snapshot.760"
+anvillib = "2.0.1+snapshot.788"
 jei = "24.2.0.6"
 
 [libraries]
